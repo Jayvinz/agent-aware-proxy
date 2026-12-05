@@ -225,6 +225,17 @@ build_cmd() {
       fi ;;
     cargo)
       CMD=("$tool" --config "http.proxy=\"$hp\"" "$@") ;;
+    gradle|gradlew)
+      # Gradle 走 JVM 系统属性，-D 必须放在任务名之前。
+      # 注意：这些系统属性只作用于 JVM，对 wrapper 下载发行版无效（那一步要先有发行版才能跑）。
+      local host portnum
+      host="${hp#*://}"; host="${host%%:*}"
+      portnum="${hp##*:}"
+      CMD=("$tool" \
+        "-Dhttp.proxyHost=$host" "-Dhttp.proxyPort=$portnum" \
+        "-Dhttps.proxyHost=$host" "-Dhttps.proxyPort=$portnum" \
+        "-Dhttp.nonProxyHosts=localhost|127.0.0.1|::1" \
+        "$@") ;;
     docker)
       CMD=("$tool" "$@"); DOCKER_NOTE=1 ;;
     *)

@@ -18,6 +18,51 @@
 | curl | `curl -x URL <url>` | `curl --socks5-hostname host:port <url>` |
 | wget | `wget -e use_proxy=yes -e https_proxy=URL <url>` | wget 不支持 socks，只能环境变量或放弃 |
 | cargo | `cargo --config 'http.proxy="URL"' <cmd>` | 同位置换 S5 |
+| gradle / gradlew | `gradle -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890 <task>` | 见下方专节，有硬限制 |
+
+## Gradle 专节
+
+Gradle 跑在 JVM 上，读的是 JVM 系统属性，不是 `--proxy` 这类参数。
+
+### 依赖解析
+
+在任务名前加 `-D`（顺序不能反，`-D` 属于 JVM 启动参数）：
+
+```bash
+./gradlew -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=7890 \
+          -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890 \
+          -Dhttp.nonProxyHosts="localhost|127.0.0.1|::1" \
+          assembleDebug
+```
+
+### 硬限制：wrapper 下载这一步管不到
+
+`./gradlew` 是 shell 脚本，它要**先下载 Gradle 发行版**才能启动 JVM。
+下载发生前 JVM 不存在，`-D` 自然无从生效。
+
+所以 `gradle.properties` 里的 `systemProp.*` 也救不了这一步——同理，那也要 JVM 起来才读。
+
+**唯一办法是环境变量**，它作用于脚本自身发起的那次下载：
+
+```bash
+eval "$(bash <skill>/scripts/proxy.sh env)"
+./gradlew assembleDebug
+```
+
+环境变量同时覆盖 wrapper 下载和后续依赖解析，是 Android 项目里最省事的做法。
+如果不想用环境变量，也可以直接改 `gradle/wrapper/gradle-wrapper.properties` 的
+`distributionUrl` 指向镜像，但那会写进仓库，属于团队决策。
+
+### Android 项目额外提示
+
+Android 依赖多来自 `dl.google.com` 和 Maven Central，国内直连经常卡在
+`Downloading https://dl.google.com/...`。除了代理，也可以叠加镜像：
+
+```groovy
+// settings.gradle 或 build.gradle
+maven { url 'https://maven.aliyun.com/repository/google' }
+maven { url 'https://maven.aliyun.com/repository/public' }
+```
 
 ## 只能用环境变量的工具
 
@@ -31,8 +76,10 @@ NO_PROXY=127.0.0.1,localhost,::1 \
 <命令>
 ```
 
-适用：uv、conda、go、maven、gradle、flutter、playwright、puppeteer、huggingface-cli，
+适用：uv、conda、go、maven、flutter、playwright、puppeteer、huggingface-cli，
 以及大多数 CLI 工具（它们普遍读 `HTTP(S)_PROXY` / `ALL_PROXY`）。
+
+gradle 属于"命令行与环境变量各管一半"的特殊情况，见上方专节。
 
 ## 完全不支持的工具
 

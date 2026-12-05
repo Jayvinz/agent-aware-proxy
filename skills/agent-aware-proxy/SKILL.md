@@ -2,18 +2,20 @@
 name: agent-aware-proxy
 display_name: 代理自动感知
 display_name_en: Agent-Aware Proxy
-description: "代理自动感知技能。自动探测本机正在运行的本地代理客户端（Clash / Clash Verge / Mihomo / V2Ray / V2RayN / Xray / sing-box / Shadowsocks / Hiddify / NekoRay / Surge / Quantumult X / Privoxy 等），识别其 HTTP 或 SOCKS5 端口，再把代理地址按各工具原生语法显式拼到命令行上（绝不写入全局配置）。当下载、安装依赖、clone 仓库、拉取模型等操作变慢、超时或失败时自动使用；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget、Docker、HuggingFace、Go/Rust/Flutter/Maven/Gradle 依赖与 Playwright/puppeteer 浏览器下载。触发词：下载慢、装不上、依赖装不下来、超时、代理、加速、翻墙、clash、v2ray、socks、走代理，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Connection was reset/Failed to fetch/Could not resolve host 等网络报错。端口与代理类型全自动探测，无需询问用户。不适用于：需要修改 daemon 级配置的 docker pull（应改用 Docker Desktop 的代理设置）。"
+description: "代理自动感知技能。自动探测本机正在运行的本地代理客户端（Clash / Clash Verge / Mihomo / V2Ray / V2RayN / Xray / sing-box / Shadowsocks / Hiddify / NekoRay / Surge / Quantumult X / Privoxy 等），识别其 HTTP 或 SOCKS5 端口，再把代理地址按各工具原生语法显式拼到命令行上（绝不写入全局配置）。当下载、安装依赖、clone 仓库、拉取模型等操作变慢、超时或失败时自动使用；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget、Docker、HuggingFace、Go/Rust/Flutter/Maven/Gradle 依赖与 Playwright/puppeteer 浏览器下载。触发词：下载慢、装不上、依赖装不下来、超时、卡住、转半天、代理、加速、翻墙、clash、v2ray、socks、走代理、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Connection was reset/Failed to fetch/Could not resolve host 等网络报错。端口与代理类型全自动探测，无需询问用户。不适用于：需要修改 daemon 级配置的 docker pull（应改用 Docker Desktop 的代理设置）。"
 description_zh: 自动探测本机任一常见代理客户端及其 HTTP/SOCKS5 端口，按各工具原生语法把代理显式拼进命令行；只注入不落盘，代理关闭时自动回落直连，不留任何全局配置副作用。
 description_en: Auto-detect any common local proxy client (Clash, V2Ray, Xray, sing-box, Shadowsocks, Surge, and more) plus its HTTP or SOCKS5 port, then pass the proxy explicitly on the command line per tool's own syntax. Inject-only, never writes global config.
 examples_zh:
-  - "npm install 卡住不动了，帮我加速"
-  - "git clone 这个仓库一直超时"
+  - "pip install 卡在 Collecting 半天不动，帮我加速"
+  - "Gradle 同步依赖下了很久还没完"
+  - "npm install 装不下来，一直超时"
   - "我开了代理，但 pip 还是很慢"
 examples_en:
-  - "npm install is stuck, accelerate it"
-  - "git clone keeps timing out"
+  - "pip install hangs on Collecting, speed it up"
+  - "Gradle dependency sync is taking forever"
+  - "npm install keeps timing out"
   - "I have a proxy running but pip is still slow"
-version: 1.0.0
+version: 1.1.0
 author: "Jayvinz"
 license: MIT
 tags:
@@ -119,8 +121,8 @@ bash "$SKILL/scripts/proxy.sh" wrap <工具> [参数...]
 加 `WRAP_PURE=1` 只输出命令本体（无注释），便于程序取用：
 
 ```bash
-WRAP_PURE=1 bash "$SKILL/scripts/proxy.sh" wrap npm install
-# → npm install --proxy=http://127.0.0.1:7890 --https-proxy=http://127.0.0.1:7890
+WRAP_PURE=1 bash "$SKILL/scripts/proxy.sh" wrap pip install -r requirements.txt
+# → pip install -r requirements.txt --proxy http://127.0.0.1:7890
 ```
 
 各工具实际生成形式（HTTP 代理时）：
@@ -133,6 +135,7 @@ WRAP_PURE=1 bash "$SKILL/scripts/proxy.sh" wrap npm install
 | yarn | `yarn add xxx --proxy ... --https-proxy ...` |
 | curl | `curl -x http://... URL` |
 | wget | `wget -e use_proxy=yes -e https_proxy=... URL` |
+| gradle / gradlew | `gradle -Dhttps.proxyHost=... -Dhttps.proxyPort=... build` |
 | cargo | `cargo --config 'http.proxy="..."' ...` |
 | 其他（uv/conda/go…） | `env HTTP_PROXY=... HTTPS_PROXY=... <命令>` |
 
@@ -171,11 +174,32 @@ NO_PROXY=127.0.0.1,localhost,::1 npm install
 
 ## 什么情况该出手
 
-用户说"慢/卡/超时/装不上"，或命令报 `ETIMEDOUT`、`ECONNRESET`、
+用户说"慢/卡/超时/装不上/转半天"，或命令报 `ETIMEDOUT`、`ECONNRESET`、
 `Failed to fetch`、`Could not resolve host` 时，**直接注入重跑，不要先解释**。
+
+高频场景与其真实卡点：
+
+| 用户描述 | 实际卡点 |
+|---|---|
+| "pip 卡在 Collecting" | PyPI 直连超时 |
+| "Gradle 同步依赖转半天" | Maven Central / Google Maven 拉不动 |
+| "npm install 装不下来" | registry 握手慢 |
+| "模型下载老失败" | HuggingFace 连不上 |
+| "docker pull 卡住" | Docker Hub 被阻断，需改 daemon 配置 |
 
 ## 工具特例
 
+- **Gradle wrapper 的硬限制**：`-D` 系统属性由 JVM 读取，而 `./gradlew` 需要先下载
+  Gradle 发行版才能启动 JVM——那一步 `-D` 根本传不进去。
+  **依赖解析用 `wrap`，wrapper 下载用 `env`**：
+
+  ```bash
+  eval "$(bash "$SKILL/scripts/proxy.sh" env)"   # 先导出，覆盖 wrapper 下载
+  ./gradlew assembleDebug                        # 依赖解析也一并走代理
+  ```
+
+  环境变量一次覆盖两个阶段，比只加 `-D` 更省事。用户在 Android 项目里说
+  "同步半天"时优先用这条。
 - **Docker**：`docker pull` 不认命令行代理，也不读 shell 环境变量，只认 daemon 配置。
   这是唯一例外，属用户显式决策，先告诉用户再改。详见 `@references/tool-matrix.md`。
 - **SSH 形式的 git**：`git@github.com:x/y.git` 完全不吃 HTTP 代理。
