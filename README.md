@@ -139,6 +139,9 @@ eval "$(bash "$SKILL/scripts/proxy.sh" env)"
 
 `proxy.sh check` 会在你自己的网络环境里复现这张表。
 
+注意最后一行测的是 `registry-1.docker.io` 的**可达性**，不是 `docker pull` 的速度——
+后者由 daemon 发请求，命令行的代理管不到（见下文「三件它故意不做的事」）。
+
 ## 安装
 
 ### 一句话让 Agent 装

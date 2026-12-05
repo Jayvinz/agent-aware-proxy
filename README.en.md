@@ -109,6 +109,10 @@ On a machine in mainland China, direct connections to some hosts don't just get 
 `proxy.sh check` reproduces this table on your own network, which is usually more persuasive than
 any explanation of how proxies work.
 
+The last row measures **reachability** of `registry-1.docker.io`, not `docker pull` throughput — the
+daemon issues that request, and a command-line proxy cannot touch it (see "Three things it
+deliberately does not do" below).
+
 ## Install
 
 ### One-click install for AI agents
