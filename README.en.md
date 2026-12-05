@@ -76,6 +76,10 @@ that is? Ask it: "which directory do you load skills from?"
 
 If you're on the WorkBuddy desktop app, skip the terminal entirely — four steps:
 
+<img src="assets/workbuddy-gui-install.png" alt="WorkBuddy skills panel: 专家·技能·连接器 in the left sidebar, the 技能 tab on top, searching for Agent-Aware Proxy and clicking the plus on the card">
+
+*Left sidebar 专家·技能·连接器 → 技能 tab → search → click ＋*
+
 **① Open the skills panel**
 
 Click **专家·技能·连接器** in the left sidebar, then switch to the **技能** tab at the top.

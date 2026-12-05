@@ -70,6 +70,10 @@ Copy-Item -Recurse agent-aware-proxy\skills\agent-aware-proxy <你的技能目�
 
 如果用的是 WorkBuddy 桌面端，不用碰终端，四步装完：
 
+<img src="assets/workbuddy-gui-install.png" alt="WorkBuddy 技能面板：左侧「专家·技能·连接器」，顶部「技能」标签，搜索 Agent-Aware Proxy 后点卡片右侧的加号安装">
+
+*左侧栏进入「专家·技能·连接器」→ 顶部「技能」→ 搜索 → 点 ＋*
+
 **① 打开技能面板**
 
 点左侧边栏的 **专家·技能·连接器**，再切到顶部的 **技能** 标签。
