@@ -1,0 +1,58 @@
+name: Build skill package
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate SKILL.md
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          path = "skills/proxy-accelerate/SKILL.md"
+          text = open(path, encoding="utf8").read()
+          m = re.match(r"^---\n(.*?)\n---", text, re.S)
+          if not m:
+              sys.exit("SKILL.md missing YAML frontmatter")
+          fm = m.group(1)
+          required = ["name", "display_name", "description", "description_zh",
+                      "description_en", "version", "author"]
+          missing = [f for f in required if not re.search(rf"^{f}:", fm, re.M)]
+          if missing:
+              sys.exit(f"missing frontmatter fields: {missing}")
+          version = re.search(r"^version:\s*[\"']?([^\"'\s]+)", fm, re.M).group(1)
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          if version != tag:
+              sys.exit(f"version mismatch: SKILL.md version={version}, tag=v{tag}")
+          name = re.search(r"^name:\s*[\"']?([^\"'\s]+)", fm, re.M).group(1)
+          if name != "proxy-accelerate":
+              sys.exit(f"name mismatch: {name} != proxy-accelerate")
+          print(f"OK: {name} {version}")
+          PY
+
+      - name: Check script syntax
+        run: |
+          bash -n skills/proxy-accelerate/scripts/clash.sh
+          echo "OK: clash.sh syntax valid"
+
+      - name: Build SkillHub zip
+        run: |
+          cd skills
+          zip -r "../proxy-accelerate-${GITHUB_REF_NAME#v}.zip" proxy-accelerate \
+            -x "*.DS_Store" -x "__pycache__/*" -x "_*"
+
+      - name: Create GitHub Release with zip
+        uses: softprops/action-gh-release@v2
+        with:
+          files: proxy-accelerate-*.zip
+          generate_release_notes: true

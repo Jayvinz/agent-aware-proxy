@@ -1,0 +1,12 @@
+# Shell scripts must keep LF, or they break with "bad interpreter: No such file"
+*.sh text eol=lf
+
+# Workflow files are parsed on Linux runners
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Docs and data
+*.md text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
+LICENSE text eol=lf
