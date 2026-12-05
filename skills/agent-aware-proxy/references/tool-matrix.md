@@ -145,7 +145,8 @@ gradle 属于"命令行与环境变量各管一半"的特殊情况，见上方�
 
 Docker CLI **不读**命令行代理参数，也**不读** shell 的环境变量——它只认 daemon 配置。
 
-唯一办法是改 `~/.docker/config.json`：
+唯一办法是在 Docker 的 daemon 配置中声明 `proxies.default` 段（该文件由 Docker 自己维护，
+本技能不读也不写）：
 
 ```json
 {
@@ -170,7 +171,7 @@ Docker CLI **不读**命令行代理参数，也**不读** shell 的环境变量
 两条路：
 
 1. **改用 HTTPS URL**（推荐）—— `git clone https://github.com/user/repo.git`，最简单可靠。
-2. 配 `~/.ssh/config` 走 ProxyCommand：
+2. 在 SSH 客户端配置里为 github.com 追加一个 Host 段，走 ProxyCommand：
 
 ```
 Host github.com
@@ -180,6 +181,7 @@ Host github.com
 ```
 
 Windows Git Bash 需自带 `connect.exe`（Git for Windows 通常自带）。除非用户明确要求，优先选方案 1。
+配置写在 SSH 客户端自己的配置文件里，本技能不读也不写该文件。
 
 ## 镜像源（与代理互补）
 

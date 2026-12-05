@@ -316,7 +316,7 @@ build_cmd() {
         "$@") ;;
     docker)
       CMD=("$tool" "$@")
-      NOTE="docker pull 不认命令行代理：改配 ~/.docker/config.json 的 proxies.default" ;;
+      NOTE="docker pull 不认命令行代理：需改 Docker daemon 的全局代理配置（详见 references/tool-matrix.md）" ;;
     winget|choco|scoop)
       # 包管理器走系统 WinINet / 自身配置，没有命令行代理开关
       CMD=("$tool" "$@")

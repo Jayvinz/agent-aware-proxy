@@ -5,7 +5,7 @@ display_name_en: Agent-Aware Proxy
 description: "当下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页或调 API 失败时使用。自动探测本机代理客户端（Clash/V2Ray/sing-box/Shadowsocks/Surge 等 13 种）的 HTTP 或 SOCKS5 端口，按各工具原生语法把代理显式拼到命令行，绝不写全局配置；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、HuggingFace、Go/Rust/Maven/Gradle 与 Playwright 下载。触发词：代理、加速、走代理、网络慢、外网访问慢、clash、v2ray、socks、请求失败、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Failed to fetch/Could not resolve host 等网络报错。端口与类型全自动探测，无需询问。仅检测本机已运行的代理服务并注入参数，不提供节点、不修改系统设置。不适用于：docker pull（需改 daemon）、ssh/scp/rsync（TCP 直连）。"
 description_zh: 自动探测本机任一常见代理客户端及其 HTTP/SOCKS5 端口，按各工具原生语法把代理显式拼进命令行；只注入不落盘，代理关闭时自动回落直连。
 description_en: Auto-detect any common local proxy client (Clash, V2Ray, sing-box, Shadowsocks, Surge, and more) plus its HTTP or SOCKS5 port, then pass the proxy explicitly on the command line. Inject-only, never writes global config.
-version: 1.6.1
+version: 1.6.2
 author: "Jayvinz"
 license: MIT
 tags:
@@ -34,13 +34,15 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy          # 常见安装位置
 
 ## 铁律：只注入，不落盘
 
-**绝对禁止**修改任何全局配置：`~/.gitconfig`、`~/.npmrc`、`~/.config/pip/pip.ini`、
-`~/.bashrc`、`~/.zshrc`、`~/.cargo/config.toml`、Docker daemon 配置。
+**绝对禁止**修改任何全局配置——包括但不限于：各包管理器的用户级配置、shell 启动脚本
+（bash/zsh profile）、版本管理工具的全局配置，以及 Docker daemon 配置。
 
 原因：全局配置是一次性写死，代理一关**所有下载全挂**，这比慢更糟。
 代理参数必须**随命令生灭**——拼在命令行上，或作为该进程的环境变量。
 
 本技能**不含** persist / unpersist 这类子命令，也不要新增。
+
+本技能**只读进程列表与本机端口**，不读写任何上述配置文件。
 
 ## 安全边界
 
@@ -50,7 +52,7 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy          # 常见安装位置
 |---|---|
 | 网络 | 只向固定探测靶（默认 `cp.cloudflare.com`，可配置）发 HEAD/GET 请求以验证端口，**不上传任何数据** |
 | 读取 | 只读进程列表、本机端口连通性、自身缓存文件 |
-| 写入 | 只写 `~/.cache/agent-aware-proxy/state`（一行纯文本，无凭据） |
+| 写入 | 只写本技能自己的缓存目录（一行纯文本，内容是「端口 + 延迟」，无任何凭据） |
 | 修改系统 | **无**。不改注册表、不改系统网络设置、不改任何全局配置 |
 | 下载执行 | **无**。不拉取任何远程脚本、不在运行时下载代码 |
 | 凭据 | **不涉及**。不读取、不保存、不传输任何账号密码或密钥 |
@@ -193,7 +195,7 @@ NO_PROXY=127.0.0.1,localhost,::1 npm install
 - **Docker**：`docker pull` 不认命令行代理，也不读环境变量，只认 daemon 配置。
   这是唯一例外，属用户显式决策，先告知再改。详见 `@references/tool-matrix.md`。
 - **SSH 形式的 git**：`git@github.com:x/y.git` 不吃 HTTP 代理。**优先建议换 HTTPS URL**，
-  不要引导用户去配 `~/.ssh/config` 的 ProxyCommand。
+  不要引导用户去改 SSH 客户端的 ProxyCommand 配置。
 - **HuggingFace**：可叠加 `HF_ENDPOINT=https://hf-mirror.com`。
 - **Go**：`GOPROXY=https://goproxy.cn,direct` 常常比代理更快。
 
