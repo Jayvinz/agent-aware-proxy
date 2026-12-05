@@ -16,9 +16,67 @@
 | pip / pip3 | `pip install X --proxy URL` | **空格，不是等号**；S5 需装 `pysocks` |
 | yarn | `yarn <cmd> --proxy URL --https-proxy URL` | 同上 |
 | curl | `curl -x URL <url>` | `curl --socks5-hostname host:port <url>` |
-| wget | `wget -e use_proxy=yes -e https_proxy=URL <url>` | wget 不支持 socks，只能环境变量或放弃 |
+| wget | `wget -e use_proxy=yes -e http_proxy=URL -e https_proxy=URL <url>` | **不支持 socks**，见下方说明 |
+| aria2c | `aria2c --all-proxy=URL <url>` | `--all-proxy=socks5://host:port` |
+| httpie / xh | `http --proxy=http:URL --proxy=https:URL <url>` | 只能用 `ALL_PROXY` 环境变量 |
 | cargo | `cargo --config 'http.proxy="URL"' <cmd>` | 同位置换 S5 |
-| gradle / gradlew | `gradle -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890 <task>` | 见下方专节，有硬限制 |
+| gradle / gradlew / mvn | `gradle -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890 <task>` | 见下方专节，有硬限制 |
+
+## 下载与接口访问（curl / wget / aria2c）
+
+这类是"普通文件下载和网页访问"的主力，坑比包管理器多。
+
+### curl
+
+最省心，HTTP 和 SOCKS5 都原生支持：
+
+```bash
+curl -x http://127.0.0.1:7890 -L -o out.zip https://example.com/f.zip
+curl --socks5-hostname 127.0.0.1:7890 https://api.github.com/repos/x/y
+```
+
+`socks5-hostname` 里的 `hostname` 表示**让代理解析域名**，避免本地 DNS 被污染。
+文件下载、抓网页、调 API 都适用。
+
+### wget 不支持 SOCKS5 —— 这是最坑的一点
+
+GNU wget 和 wget2 **都没有 SOCKS 支持**。把 `socks5://` 写进 `http_proxy`
+环境变量，wget 既不报错也不使用，直接**静默回落到直连**。
+结果就是：你以为走了代理，其实在裸连，速度慢还查不出原因。
+
+脚本遇到这种情况会直接提示换 curl，而不是生成一条假命令。
+手工场景同理——只有 SOCKS 端口时改用：
+
+```bash
+curl --socks5-hostname 127.0.0.1:7891 -O https://example.com/f.zip
+```
+
+HTTP 代理下 wget 正常，但 `-e use_proxy=yes` 别省，部分发行版默认不开。
+
+### aria2c 不读环境变量
+
+aria2c **完全不看 `HTTP_PROXY`**，只能命令行给：
+
+```bash
+aria2c --all-proxy=http://127.0.0.1:7890 -x 8 -s 8 https://example.com/f.zip
+```
+
+`--all-proxy` 同时管 http/https/ftp。也可细化成 `--http-proxy` / `--https-proxy`。
+
+### 只认环境变量的那批
+
+`ALL_PROXY` / `http_proxy` 这类变量对各程序的支持并不统一：
+
+| 程序 | 认什么 |
+|---|---|
+| curl / wget | 大小写都认，**小写优先** |
+| Python requests / urllib | 大小写都认（urllib 只认 `http_proxy`） |
+| Go `net/http` | 只认 `HTTP_PROXY` / `HTTPS_PROXY`，且**不接受 `socks5://`** |
+| Ruby / Node | 大多大小写都认 |
+
+所以兜底分支会**大小写各导一份**；SOCKS5 场景只导 `ALL_PROXY`，
+不往 `HTTP_PROXY` 里塞 `socks5://`——那会让 Go 系工具报
+`unsupported protocol scheme` 而直接失败。
 
 ## Gradle 专节
 

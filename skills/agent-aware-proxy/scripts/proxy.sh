@@ -113,8 +113,11 @@ cache_clear() { rm -f "$CACHE_FILE" 2>/dev/null || true; }
 # 客户端名一并走输出流，因为调用方多用 $(probe)，子 shell 里的全局变量传不出去。
 probe() {
   local port t0 t1 dt cname
+  # PROXY_NO_CACHE=1 表示"既不吃缓存，也不写缓存"——否则一次临时探测
+  # （比如改变端口候选做实验）会污染真实缓存，导致后续 status 读到假结果。
+  local no_cache="${PROXY_NO_CACHE:-0}"
 
-  if [ "${PROXY_NO_CACHE:-0}" != "1" ]; then
+  if [ "$no_cache" != "1" ]; then
     local hit
     hit=$(cache_read)
     [ -n "$hit" ] && { echo "$hit cached"; return 0; }
@@ -127,7 +130,7 @@ probe() {
       t1=$(date +%s%N 2>/dev/null || echo 0)
       dt=$(( (t1 - t0) / 1000000 ))
       cname=$(detect_client); cname="${cname/ /_}"
-      cache_write http "$port" "${dt}ms" "$cname"
+      [ "$no_cache" != "1" ] && cache_write http "$port" "${dt}ms" "$cname"
       echo "http $port ${dt}ms $cname live"; return 0
     fi
   done
@@ -138,12 +141,12 @@ probe() {
       t1=$(date +%s%N 2>/dev/null || echo 0)
       dt=$(( (t1 - t0) / 1000000 ))
       cname=$(detect_client); cname="${cname/ /_}"
-      cache_write socks5 "$port" "${dt}ms" "$cname"
+      [ "$no_cache" != "1" ] && cache_write socks5 "$port" "${dt}ms" "$cname"
       echo "socks5 $port ${dt}ms $cname live"; return 0
     fi
   done
 
-  cache_clear
+  [ "$no_cache" != "1" ] && cache_clear
   return 1
 }
 
@@ -211,22 +214,45 @@ build_cmd() {
       CMD=("$tool" "$@" "--proxy" "$hp") ;;
     yarn)
       CMD=("$tool" "$@" "--proxy" "$hp" "--https-proxy" "$hp") ;;
+    # ---- 传输/下载类：普通文件下载与接口访问 ----
     curl)
       if [ "$type" = "socks5" ]; then
+        # socks5h 让代理解析 DNS（目标域名不在本地解析，避免 DNS 污染）
         CMD=("$tool" "--socks5-hostname" "127.0.0.1:${url##*:}" "$@")
       else
         CMD=("$tool" "-x" "$hp" "$@")
       fi ;;
-    wget)
+    wget|wget2)
       if [ "$type" = "socks5" ]; then
-        CMD=(env "http_proxy=$hp" "https_proxy=$hp" "$tool" "$@")
+        # GNU wget / wget2 都不支持 SOCKS：写进环境变量也会被静默忽略而回落到直连，
+        # 这是最坑的一种失败——看起来加了代理，其实没有。所以显式提示换工具。
+        CMD=("$tool" "$@")
+        NOTE="wget 不支持 SOCKS5 代理（会静默回落直连）。改用 curl --socks5-hostname 127.0.0.1:${url##*:}，或让客户端同时开启 HTTP 端口"
       else
-        CMD=("$tool" "-e" "use_proxy=yes" "-e" "https_proxy=$hp" "-e" "http_proxy=$hp" "$@")
+        # -e use_proxy=yes 必需：distro 版 wget 的默认值不一定为 on
+        CMD=("$tool" "-e" "use_proxy=yes" \
+             "-e" "http_proxy=$hp" "-e" "https_proxy=$hp" \
+             "-e" "ftp_proxy=$hp" "$@")
+      fi ;;
+    aria2c)
+      # aria2c 完全不读 HTTP_PROXY 环境变量，只有 --*-proxy 系列参数有效
+      if [ "$type" = "socks5" ]; then
+        CMD=("$tool" "--all-proxy=socks5://127.0.0.1:${url##*:}" "$@")
+      else
+        CMD=("$tool" "--all-proxy=$hp" "$@")
+      fi ;;
+    http|https|httpie|xh|curlie)
+      # HTTPie / xh 只认自己的 --proxy，且要写成 "协议:代理" 的形式
+      if [ "$type" = "socks5" ]; then
+        CMD=(env "ALL_PROXY=socks5://127.0.0.1:${url##*:}" \
+             "all_proxy=socks5://127.0.0.1:${url##*:}" "$tool" "$@")
+      else
+        CMD=("$tool" "--proxy=http:$hp" "--proxy=https:$hp" "$@")
       fi ;;
     cargo)
       CMD=("$tool" --config "http.proxy=\"$hp\"" "$@") ;;
-    gradle|gradlew)
-      # Gradle 走 JVM 系统属性，-D 必须放在任务名之前。
+    gradle|gradlew|mvn|mvnw)
+      # JVM 系走系统属性，-D 必须放在任务名之前。
       # 注意：这些系统属性只作用于 JVM，对 wrapper 下载发行版无效（那一步要先有发行版才能跑）。
       local host portnum
       host="${hp#*://}"; host="${host%%:*}"
@@ -237,17 +263,40 @@ build_cmd() {
         "-Dhttp.nonProxyHosts=localhost|127.0.0.1|::1" \
         "$@") ;;
     docker)
-      CMD=("$tool" "$@"); DOCKER_NOTE=1 ;;
+      CMD=("$tool" "$@")
+      NOTE="docker pull 不认命令行代理：改配 ~/.docker/config.json 的 proxies.default" ;;
+    winget|choco|scoop)
+      # 包管理器走系统 WinINet / 自身配置，没有命令行代理开关
+      CMD=("$tool" "$@")
+      NOTE="$tool 不支持命令行代理：winget 跟随系统代理设置，choco 需 choco config set proxy" ;;
+    ssh|scp|sftp|rsync|nc|telnet)
+      # 这类是 TCP 层直连，HTTP 代理帮不上；硬塞环境变量只会让人误以为生效
+      CMD=("$tool" "$@")
+      NOTE="$tool 走 TCP 而非 HTTP，代理无效；需要时用 ssh -o ProxyCommand='nc -X connect -x 127.0.0.1:${url##*:} %h %p'" ;;
     *)
-      CMD=(env "HTTP_PROXY=$hp" "HTTPS_PROXY=$hp" "ALL_PROXY=$url" \
-           "NO_PROXY=127.0.0.1,localhost,::1" "$tool" "$@") ;;
+      # 通用兜底：大小写各导一份。很多程序（curl / wget / Python / Ruby）
+      # 优先读小写，只给大写会漏掉一部分。
+      if [ "$type" = "socks5" ]; then
+        # 不给 HTTP_PROXY 塞 socks5:// —— Go 一类工具会直接报
+        # "unsupported protocol scheme"，反而让命令失败。
+        CMD=(env "ALL_PROXY=socks5://127.0.0.1:${url##*:}" \
+             "all_proxy=socks5://127.0.0.1:${url##*:}" \
+             "NO_PROXY=127.0.0.1,localhost,::1" \
+             "no_proxy=127.0.0.1,localhost,::1" "$tool" "$@")
+        NOTE="$tool 只认 HTTP 代理时可能不生效；建议让客户端同时开启 HTTP 端口"
+      else
+        CMD=(env "HTTP_PROXY=$hp" "HTTPS_PROXY=$hp" "ALL_PROXY=$hp" \
+             "http_proxy=$hp" "https_proxy=$hp" "all_proxy=$hp" \
+             "NO_PROXY=127.0.0.1,localhost,::1" \
+             "no_proxy=127.0.0.1,localhost,::1" "$tool" "$@")
+      fi ;;
   esac
 }
 
 cmd_wrap() {
   if [ $# -lt 2 ]; then c_red "用法: $0 wrap <工具> [参数...]"; return 1; fi
   local r type port latency url
-  DOCKER_NOTE=0
+  NOTE=""
   if ! r=$(probe); then
     c_dim "# 代理不可用，已原样输出命令" >&2
     printf '%q ' "$@"; echo; return 0
@@ -259,8 +308,8 @@ cmd_wrap() {
   printf '%q ' "${CMD[@]}"; echo
   [ "${WRAP_PURE:-0}" = "1" ] && return 0
 
-  if [ "$DOCKER_NOTE" = "1" ]; then
-    c_dim "# docker pull 不支持命令行代理：改配 ~/.docker/config.json 的 proxies.default" >&2
+  if [ -n "$NOTE" ]; then
+    c_dim "# $NOTE" >&2
   elif [ "$type" = "socks5" ]; then
     c_dim "# SOCKS5 代理；只认 HTTP 代理的工具需让客户端同时开启 http 端口" >&2
   else
@@ -271,14 +320,17 @@ cmd_wrap() {
 cmd_run() {
   if [ $# -lt 1 ]; then c_red "用法: $0 run <命令...>"; return 1; fi
   local r type port latency url
+  NOTE=""
   if ! r=$(probe); then
     c_dim "[proxy] 代理不可用，直连执行" >&2
     "$@"; return $?
   fi
   read -r type port latency _client _src <<< "$r"
   url=$(url_of "$type" "$port")
-  c_dim "[proxy] $url :: $*" >&2
   build_cmd "$url" "$type" "$@"
+  # 工具本身不吃代理时给出警告，避免"看起来走了代理其实没有"
+  [ -n "$NOTE" ] && c_dim "[proxy] 注意: $NOTE" >&2
+  c_dim "[proxy] $url :: $*" >&2
   "${CMD[@]}"
 }
 

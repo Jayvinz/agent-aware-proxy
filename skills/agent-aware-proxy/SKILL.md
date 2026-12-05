@@ -2,20 +2,26 @@
 name: agent-aware-proxy
 display_name: 代理自动感知
 display_name_en: Agent-Aware Proxy
-description: "代理自动感知技能。自动探测本机正在运行的本地代理客户端（Clash / Clash Verge / Mihomo / V2Ray / V2RayN / Xray / sing-box / Shadowsocks / Hiddify / NekoRay / Surge / Quantumult X / Privoxy 等），识别其 HTTP 或 SOCKS5 端口，再把代理地址按各工具原生语法显式拼到命令行上（绝不写入全局配置）。当下载、安装依赖、clone 仓库、拉取模型等操作变慢、超时或失败时自动使用；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget、Docker、HuggingFace、Go/Rust/Flutter/Maven/Gradle 依赖与 Playwright/puppeteer 浏览器下载。触发词：下载慢、装不上、依赖装不下来、超时、卡住、转半天、代理、加速、翻墙、clash、v2ray、socks、走代理、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Connection was reset/Failed to fetch/Could not resolve host 等网络报错。端口与代理类型全自动探测，无需询问用户。不适用于：需要修改 daemon 级配置的 docker pull（应改用 Docker Desktop 的代理设置）。"
+description: "代理自动感知技能。自动探测本机正在运行的本地代理客户端（Clash / Clash Verge / Mihomo / V2Ray / V2RayN / Xray / sing-box / Shadowsocks / Hiddify / NekoRay / Surge / Quantumult X / Privoxy 等），识别其 HTTP 或 SOCKS5 端口，再把代理地址按各工具原生语法显式拼到命令行上（绝不写入全局配置）。当下载、安装依赖、clone 仓库、拉取模型、抓取网页、调用外部 API 等操作变慢、超时或失败时自动使用；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、Docker、HuggingFace、Go/Rust/Flutter/Maven/Gradle 依赖与 Playwright/puppeteer 浏览器下载。触发词：下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页、调 API、请求失败、代理、加速、翻墙、clash、v2ray、socks、走代理、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Connection was reset/Failed to fetch/Could not resolve host 等网络报错。端口与代理类型全自动探测，无需询问用户。不适用于：需要修改 daemon 级配置的 docker pull（应改用 Docker Desktop 的代理设置），以及 ssh/scp/rsync 这类 TCP 层直连工具（HTTP 代理无效）。"
 description_zh: 自动探测本机任一常见代理客户端及其 HTTP/SOCKS5 端口，按各工具原生语法把代理显式拼进命令行；只注入不落盘，代理关闭时自动回落直连，不留任何全局配置副作用。
 description_en: Auto-detect any common local proxy client (Clash, V2Ray, Xray, sing-box, Shadowsocks, Surge, and more) plus its HTTP or SOCKS5 port, then pass the proxy explicitly on the command line per tool's own syntax. Inject-only, never writes global config.
 examples_zh:
   - "pip install 卡在 Collecting 半天不动，帮我加速"
   - "Gradle 同步依赖下了很久还没完"
+  - "用 curl 下个文件老是超时"
+  - "wget 下载速度只有几十 K，能不能走代理"
+  - "调 GitHub API 一直连不上"
   - "npm install 装不下来，一直超时"
   - "我开了代理，但 pip 还是很慢"
 examples_en:
   - "pip install hangs on Collecting, speed it up"
   - "Gradle dependency sync is taking forever"
+  - "curl downloads keep timing out"
+  - "wget is crawling at 50 KB/s, can it use my proxy"
+  - "GitHub API calls keep failing to connect"
   - "npm install keeps timing out"
   - "I have a proxy running but pip is still slow"
-version: 1.1.0
+version: 1.2.0
 author: "Jayvinz"
 license: MIT
 tags:
@@ -133,11 +139,13 @@ WRAP_PURE=1 bash "$SKILL/scripts/proxy.sh" wrap pip install -r requirements.txt
 | npm / pnpm | `npm install --proxy=... --https-proxy=...` |
 | pip / pip3 | `pip install xxx --proxy http://...` |
 | yarn | `yarn add xxx --proxy ... --https-proxy ...` |
-| curl | `curl -x http://... URL` |
-| wget | `wget -e use_proxy=yes -e https_proxy=... URL` |
-| gradle / gradlew | `gradle -Dhttps.proxyHost=... -Dhttps.proxyPort=... build` |
+| curl | `curl -x http://... URL`（下载、抓页面、调 API 都用它） |
+| wget | `wget -e use_proxy=yes -e http_proxy=... -e https_proxy=... URL` |
+| aria2c | `aria2c --all-proxy=http://... URL` |
+| httpie / xh | `http --proxy=http:http://... --proxy=https:http://... URL` |
+| gradle / gradlew / mvn | `gradle -Dhttps.proxyHost=... -Dhttps.proxyPort=... build` |
 | cargo | `cargo --config 'http.proxy="..."' ...` |
-| 其他（uv/conda/go…） | `env HTTP_PROXY=... HTTPS_PROXY=... <命令>` |
+| 其他（uv/conda/go…） | `env HTTP_PROXY=... http_proxy=... <命令>`（大小写各导一份） |
 
 完整对照见 `@references/tool-matrix.md`。
 
@@ -149,6 +157,24 @@ bash "$SKILL/scripts/proxy.sh" run npm install
 
 代理不可用时会自动降级为直连，不会让命令失败。
 
+## 普通文件下载与网页访问
+
+`curl` / `wget` / `aria2c` 这类不叫"装依赖"、但同样吃代理的需求，都在覆盖范围内：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
+bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
+bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
+```
+
+有三个容易踩的点，脚本已处理：
+
+- **wget 不支持 SOCKS5**。把 `socks5://` 塞进 `http_proxy`，wget 不报错也不用它，
+  **静默回落直连**。脚本检测到 SOCKS 端口时会直接提示改用 `curl --socks5-hostname`。
+- **aria2c 不读环境变量**，只认 `--all-proxy`。
+- **Go 系工具不接受 `HTTP_PROXY=socks5://`**，会报 `unsupported protocol scheme`。
+  所以 SOCKS 场景只导 `ALL_PROXY`。
+
 ## SOCKS5 场景
 
 探测到 SOCKS5 时代码会自动换语法，无需你判断：
@@ -157,8 +183,10 @@ bash "$SKILL/scripts/proxy.sh" run npm install
 |---|---|
 | git | `git -c http.proxy=socks5h://127.0.0.1:PORT ...`（`h` 让代理解析 DNS） |
 | curl | `curl --socks5-hostname 127.0.0.1:PORT URL` |
+| aria2c | `aria2c --all-proxy=socks5://127.0.0.1:PORT URL` |
 | npm / pip / yarn | `--proxy=socks5://127.0.0.1:PORT` |
-| wget / 其他 | 退化为环境变量 `http_proxy=...`（wget 本身不支持 socks） |
+| wget | 原样输出 + 警告改用 curl（wget 本身不支持 socks） |
+| 其他 | 只导 `ALL_PROXY`/`all_proxy`，不塞 `HTTP_PROXY` |
 
 只认 HTTP 代理的工具遇到纯 SOCKS 端口会失败。此时提示用户让客户端**同时开启 HTTP 端口**
 （Clash 系列的 7890 通常是 mixed 端口，两种协议都吃）。

@@ -77,10 +77,34 @@ git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=... clone URL
 npm install --proxy=http://127.0.0.1:7890 --https-proxy=...
 pip install requests --proxy http://127.0.0.1:7890
 curl -x http://127.0.0.1:7890 URL
-wget -e use_proxy=yes -e https_proxy=... URL
+wget -e use_proxy=yes -e http_proxy=... URL
+aria2c --all-proxy=http://127.0.0.1:7890 URL
 cargo --config 'http.proxy="..."' build
 gradle -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890 build
 ```
+
+### 普通文件下载也在覆盖范围
+
+不只是"装依赖"。抓网页、下文件、调外部 API 都算：
+
+```bash
+proxy.sh run curl -L -o model.bin https://example.com/model.bin
+proxy.sh run curl -s https://api.github.com/repos/x/y
+proxy.sh run aria2c -x 8 https://example.com/big.iso
+```
+
+这里有三个不查文档就查不出来的坑，脚本已经避开：
+
+**wget 不支持 SOCKS5。** 把 `socks5://` 写进 `http_proxy` 环境变量，wget 既不报错
+也不使用它，**静默回落到直连**。这是最坑的一种失败——你以为加了代理，其实在裸连。
+只有 SOCKS 端口时脚本会直接提示改用 `curl --socks5-hostname`。
+
+**aria2c 完全不读 `HTTP_PROXY`。** 它只认 `--all-proxy` 这类命令行参数，
+塞环境变量等于没塞。
+
+**Go 系工具不接受 `HTTP_PROXY=socks5://`。** 会直接报 `unsupported protocol scheme`。
+所以 SOCKS 场景下脚本只导 `ALL_PROXY`，不碰 `HTTP_PROXY`；HTTP 场景则大小写各导一份，
+因为 curl / wget 这些对小写更敏感。
 
 ### Gradle 的一个硬限制
 
@@ -158,10 +182,13 @@ bash <你的技能目录>/agent-aware-proxy/scripts/proxy.sh status
 | "pip 装依赖卡在 Collecting 不动" | PyPI 直连超时 |
 | "Gradle 同步依赖转半天" | Maven Central / Google Maven 拉不动 |
 | "npm install 装不下来" | registry 握手慢 |
+| "用 curl 下个文件老是超时" | 目标站点直连不通 |
+| "wget 速度只有几十 K" | 国际链路被限速 |
+| "调 GitHub API 连不上" | api.github.com 握手失败 |
 | "下载模型一直失败" | HuggingFace 连不上 |
 | "docker pull 卡住" | Docker Hub 被墙（需另配 daemon） |
 
-## 两件它故意不做的事
+## 三件它故意不做的事
 
 **`docker pull`。** Docker CLI 既不认命令行代理参数，也不读 shell 环境变量，只认 daemon 配置。
 这是唯一真正需要改配置文件的情况，所以技能选择告诉你，而不是偷偷改。
@@ -169,6 +196,9 @@ bash <你的技能目录>/agent-aware-proxy/scripts/proxy.sh status
 
 **SSH 形式的 git。** `git@github.com:user/repo.git` 完全无视 `HTTP_PROXY`。
 技能会建议你换成 HTTPS URL，而不是带着你配 `ProxyCommand`。
+
+**`ssh` / `scp` / `rsync`。** 这些走 TCP 而不是 HTTP，代理环境变量对它们无效。
+硬塞环境变量只会让你以为生效了。技能会原样输出命令并附上 `ProxyCommand` 写法供你自选。
 
 ## 目录结构
 

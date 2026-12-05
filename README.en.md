@@ -63,9 +63,35 @@ git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=... clone URL
 npm install --proxy=http://127.0.0.1:7890 --https-proxy=...
 pip install requests --proxy http://127.0.0.1:7890
 curl -x http://127.0.0.1:7890 URL
-wget -e use_proxy=yes -e https_proxy=... URL
+wget -e use_proxy=yes -e http_proxy=... URL
+aria2c --all-proxy=http://127.0.0.1:7890 URL
 cargo --config 'http.proxy="..."' build
 ```
+
+## Plain file downloads count too
+
+It isn't only about installing dependencies. Fetching a page, pulling a file, calling an
+external API — same treatment:
+
+```bash
+proxy.sh run curl -L -o model.bin https://example.com/model.bin
+proxy.sh run curl -s https://api.github.com/repos/x/y
+proxy.sh run aria2c -x 8 https://example.com/big.iso
+```
+
+Three gotchas you won't find without reading the docs, all handled:
+
+**wget has no SOCKS5 support.** Put `socks5://` in `http_proxy` and wget neither errors nor
+uses it — it **silently falls back to a direct connection**. That's the worst kind of failure:
+you believe the proxy is on while traffic goes out bare. When only a SOCKS port is available,
+the script tells you to switch to `curl --socks5-hostname` instead.
+
+**aria2c ignores `HTTP_PROXY` entirely.** It only honours `--all-proxy` and friends;
+exporting environment variables does nothing.
+
+**Go programs reject `HTTP_PROXY=socks5://`** with `unsupported protocol scheme`. So in SOCKS
+mode the script exports `ALL_PROXY` only, and never touches `HTTP_PROXY`. In HTTP mode it
+exports both upper and lower case, since curl and wget favour the lowercase ones.
 
 ## Measured, not assumed
 
@@ -131,10 +157,13 @@ when you say something like:
 | "pip install hangs on Collecting" | PyPI times out when reached directly |
 | "Gradle sync takes forever" | Maven Central / Google Maven won't load |
 | "npm install won't finish" | Slow registry handshake |
+| "curl downloads keep timing out" | Target host unreachable directly |
+| "wget is crawling at 50 KB/s" | Throttled international route |
+| "GitHub API calls keep failing" | api.github.com handshake fails |
 | "model download keeps failing" | HuggingFace unreachable |
 | "docker pull is stuck" | Docker Hub blocked (needs a daemon-level config) |
 
-## Two things it deliberately does not do
+## Three things it deliberately does not do
 
 **`docker pull`.** Docker CLI reads neither command-line proxy flags nor shell environment
 variables — only the daemon config. That is the single case where a config file is genuinely
@@ -142,6 +171,10 @@ required, so the skill tells you instead of silently doing it. See `references/t
 
 **SSH-form git.** `git@github.com:user/repo.git` ignores `HTTP_PROXY` entirely. The skill recommends
 switching to an HTTPS URL rather than walking you through `ProxyCommand` setup.
+
+**`ssh` / `scp` / `rsync`.** These speak TCP, not HTTP, so proxy environment variables do nothing
+for them. Stuffing the variables in would only create the illusion that they work. The skill emits
+the command untouched and shows the `ProxyCommand` form if you want it.
 
 ## Layout
 
