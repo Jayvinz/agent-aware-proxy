@@ -2,10 +2,10 @@
 name: agent-aware-proxy
 display_name: 代理自动感知
 display_name_en: Agent-Aware Proxy
-description: "当下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页或调 API 失败时使用。自动探测本机代理客户端（Clash/V2Ray/sing-box/Shadowsocks/Surge 等 13 种）的 HTTP 或 SOCKS5 端口，按各工具原生语法把代理显式拼到命令行，绝不写全局配置；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、HuggingFace、Go/Rust/Maven/Gradle 与 Playwright 下载。触发词：代理、加速、翻墙、走代理、clash、v2ray、socks、请求失败、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Failed to fetch/Could not resolve host 等网络报错。端口与类型全自动探测，无需询问。不适用于：docker pull（需改 daemon 配置）、ssh/scp/rsync（TCP 直连，HTTP 代理无效）。"
+description: "当下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页或调 API 失败时使用。自动探测本机代理客户端（Clash/V2Ray/sing-box/Shadowsocks/Surge 等 13 种）的 HTTP 或 SOCKS5 端口，按各工具原生语法把代理显式拼到命令行，绝不写全局配置；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、HuggingFace、Go/Rust/Maven/Gradle 与 Playwright 下载。触发词：代理、加速、走代理、网络慢、外网访问慢、clash、v2ray、socks、请求失败、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Failed to fetch/Could not resolve host 等网络报错。端口与类型全自动探测，无需询问。仅检测本机已运行的代理服务并注入参数，不提供节点、不修改系统设置。不适用于：docker pull（需改 daemon）、ssh/scp/rsync（TCP 直连）。"
 description_zh: 自动探测本机任一常见代理客户端及其 HTTP/SOCKS5 端口，按各工具原生语法把代理显式拼进命令行；只注入不落盘，代理关闭时自动回落直连。
 description_en: Auto-detect any common local proxy client (Clash, V2Ray, sing-box, Shadowsocks, Surge, and more) plus its HTTP or SOCKS5 port, then pass the proxy explicitly on the command line. Inject-only, never writes global config.
-version: 1.6.0
+version: 1.6.1
 author: "Jayvinz"
 license: MIT
 tags:
@@ -41,6 +41,25 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy          # 常见安装位置
 代理参数必须**随命令生灭**——拼在命令行上，或作为该进程的环境变量。
 
 本技能**不含** persist / unpersist 这类子命令，也不要新增。
+
+## 安全边界
+
+本技能是**纯本地只读工具**，行为范围如下：
+
+| 项 | 实际行为 |
+|---|---|
+| 网络 | 只向固定探测靶（默认 `cp.cloudflare.com`，可配置）发 HEAD/GET 请求以验证端口，**不上传任何数据** |
+| 读取 | 只读进程列表、本机端口连通性、自身缓存文件 |
+| 写入 | 只写 `~/.cache/agent-aware-proxy/state`（一行纯文本，无凭据） |
+| 修改系统 | **无**。不改注册表、不改系统网络设置、不改任何全局配置 |
+| 下载执行 | **无**。不拉取任何远程脚本、不在运行时下载代码 |
+| 凭据 | **不涉及**。不读取、不保存、不传输任何账号密码或密钥 |
+
+**不提供代理服务本身**：技能只检测本机**已经运行**的代理客户端并为其注入参数，
+不含任何节点、订阅或网络接入能力。用户没有自建或已购代理服务时，本技能无事可做。
+
+文中出现的 `eval "$(bash ... proxy.sh env)"` 是标准的 shell 变量导入写法，
+`$(...)` 的输出来自本地脚本自身，不含外部输入，也不存在远程命令执行路径。
 
 ## 第一步：感知代理状态
 
@@ -131,7 +150,7 @@ bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
 bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
 ```
 
-三个已知陷阱**脚本已内部处理**，无需人工规避：
+三个已知陷阱**脚本已内部处理**，无需人工处理：
 
 - wget 无 SOCKS5 支持，遇到 SOCKS 端口会改提示用 curl
 - aria2c 不读环境变量，只用 `--all-proxy`

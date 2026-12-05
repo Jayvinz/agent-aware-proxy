@@ -4,7 +4,7 @@
 
 **自动找出你本机正在跑的代理，把代理参数显式拼进每一条命令。**
 
-支持 Clash Verge、Mihomo、V2RayN、sing-box、Shadowsocks、Surge 等 14 种客户端 ·
+支持 Clash Verge、Mihomo、V2RayN、sing-box、Shadowsocks、Surge 等 13 种客户端 ·
 HTTP 与 SOCKS5 双协议 · 8 个子命令 · 支持 pip / npm / git / Gradle / Maven / curl 等 20+ 种工具
 
 > **核心承诺：只注入，不落盘。**
@@ -175,10 +175,10 @@ eval "$(bash "$SKILL/scripts/proxy.sh" env)"
 
 ## 支持范围
 
-### 客户端（14 种）
+### 客户端（13 种）
 
 Clash Verge · Mihomo · Clash · V2RayN · Xray · V2Ray · sing-box · Hiddify ·
-NekoRay · Shadowsocks · Trojan · Surge · Quantumult X · Privoxy
+NekoRay · Shadowsocks · Surge · Quantumult X · Privoxy
 
 按**进程名**识别，不依赖配置文件。识别到客户端名只用于展示和日志，真正决定能不能用的
 是端口探测——所以**不在这个列表里的客户端也能用**，只要它监听在候选端口上，或用
@@ -254,7 +254,7 @@ Gradle 通过 JVM 系统属性读代理，所以 `-D` 能生效。但**用 `./gr
 | HuggingFace | 0.50s | **超时** |
 | Docker Hub | 1.11s | **超时** |
 
-在中国大陆网络下，这些站点对直连不是"慢"，是**直接死**。
+部分国际站点在特定网络环境下，直连不是"慢"，而是**直接超时**。
 
 `proxy.sh check` 会在你自己的网络里复现这张表——比任何原理讲解都有说服力。
 数字随节点和时段波动，看量级不看小数。
@@ -289,7 +289,7 @@ Gradle 通过 JVM 系统属性读代理，所以 `-D` 能生效。但**用 `./gr
 | "wget 速度只有几十 K" | 国际链路被限速 |
 | "调 GitHub API 连不上" | api.github.com 握手失败 |
 | "下载模型一直失败" | HuggingFace 连不上 |
-| "docker pull 卡住" | Docker Hub 被墙（需另配 daemon，见上） |
+| "docker pull 卡住" | Docker Hub 直连超时（需另配 daemon，见上） |
 
 ## 依赖
 

@@ -14,7 +14,7 @@ PROXY_AVAILABLE=no
 
 ```bash
 # 看进程（Windows）
-tasklist | grep -i -E "clash|v2ray|xray|sing|mihomo|shadowsocks|trojan|surge"
+tasklist | grep -i -E "clash|v2ray|xray|sing|mihomo|shadowsocks|surge"
 
 # 看端口监听（Windows）
 netstat -ano | grep LISTEN | grep -E ":(7890|7897|10808|10809|1080)"
@@ -60,7 +60,7 @@ PROXY_SOCKS_PORTS=10808 bash "$SKILL/scripts/proxy.sh" status
 **处理**：
 
 1. 让用户打开客户端面板确认节点延迟
-2. 临时切「全局」模式验证——全局模式绕过分流规则
+2. 临时切「全局」模式验证——全局模式不经过分流规则
 3. 全局能通、规则模式不通 → 是分流规则问题
 
 ## 3. 代理下返回 403 / 407

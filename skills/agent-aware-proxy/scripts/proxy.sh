@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proxy.sh — agent-aware-proxy
-# 探测本机常用 VPN/代理软件的本地端口，并按各工具原生语法把代理显式拼到命令行上。
+# 探测本机常用代理软件的本地端口，并按各工具原生语法把代理显式拼到命令行上。
 # 设计原则：只读探测 + 按次注入。绝不写入任何全局配置（gitconfig/npmrc/pip.ini/shell profile）。
 set -uo pipefail
 
@@ -52,7 +52,6 @@ detect_client() {
     *Hiddify*|*hiddify*)            echo "Hiddify" ;;
     *nekoray*|*nekobox*)            echo "NekoRay" ;;
     *shadowsocks*)                  echo "Shadowsocks" ;;
-    *trojan*)                       echo "Trojan" ;;
     *Surge*)                        echo "Surge" ;;
     *Quantumult*)                   echo "Quantumult X" ;;
     *privoxy*)                      echo "Privoxy" ;;

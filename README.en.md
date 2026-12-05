@@ -4,7 +4,7 @@
 
 **Finds whatever proxy you're running locally, then passes it explicitly on every command.**
 
-14 clients incl. Clash Verge, Mihomo, V2RayN, sing-box, Shadowsocks, Surge ·
+13 clients incl. Clash Verge, Mihomo, V2RayN, sing-box, Shadowsocks, Surge ·
 HTTP and SOCKS5 · 8 subcommands · 20+ tools incl. pip, npm, git, Gradle, Maven, curl
 
 > **The one promise: inject only, never persist.**
@@ -184,10 +184,10 @@ subsequent `status` calls report a false result.
 
 ## Coverage
 
-### Clients (14)
+### Clients (13)
 
 Clash Verge · Mihomo · Clash · V2RayN · Xray · V2Ray · sing-box · Hiddify ·
-NekoRay · Shadowsocks · Trojan · Surge · Quantumult X · Privoxy
+NekoRay · Shadowsocks · Surge · Quantumult X · Privoxy
 
 Detection is by **process name**, not config files. The client name is for display and logging only —
 what actually decides whether things work is the port probe. So **a client not on this list still
@@ -266,7 +266,7 @@ timeout:
 | HuggingFace | 0.50s | **timeout** |
 | Docker Hub | 1.11s | **timeout** |
 
-On a mainland-China network these hosts don't get slow when reached directly — they die.
+On some networks these hosts don't just get slow when reached directly — they time out entirely.
 
 `proxy.sh check` reproduces this table on your own network, which is more persuasive than any
 explanation of how proxies work. Numbers move with node and time of day; read the order of magnitude,
