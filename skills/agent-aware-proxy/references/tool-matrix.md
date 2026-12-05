@@ -42,7 +42,7 @@ curl --socks5-hostname 127.0.0.1:7890 https://api.github.com/repos/x/y
 
 GNU wget 和 wget2 **都没有 SOCKS 支持**。把 `socks5://` 写进 `http_proxy`
 环境变量，wget 既不报错也不使用，直接**静默回落到直连**。
-结果就是：你以为走了代理，其实在裸连，速度慢还查不出原因。
+结果就是：看起来走了代理，实际在裸连，速度慢还查不出原因。
 
 脚本遇到这种情况会直接提示换 curl，而不是生成一条假命令。
 手工场景同理——只有 SOCKS 端口时改用：
@@ -103,7 +103,7 @@ Gradle 跑在 JVM 上，读的是 JVM 系统属性，不是 `--proxy` 这类参�
 **唯一办法是环境变量**，它作用于脚本自身发起的那次下载：
 
 ```bash
-eval "$(bash <skill>/scripts/proxy.sh env)"
+eval "$(bash "$SKILL/scripts/proxy.sh" env)"
 ./gradlew assembleDebug
 ```
 

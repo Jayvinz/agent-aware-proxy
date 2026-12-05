@@ -5,9 +5,21 @@
 set -uo pipefail
 
 # ---------- 候选端口 ----------
-# 覆盖主流客户端；顺序即优先级（靠前的更常见，命中更快）
-HTTP_PORTS="${PROXY_HTTP_PORTS:-7890 7897 7891 10809 1081 2080 8888 8118 6152 20171 8080 1080}"
-SOCKS_PORTS="${PROXY_SOCKS_PORTS:-7891 10808 1080 7898 6153 2081 7897 7890}"
+# 覆盖主流客户端；顺序即优先级（靠前的更常见，命中更快）。
+# 这份列表必须与 references/troubleshooting.md 的客户端端口表保持一致，
+# 否则文档承诺"能自动识别"而脚本实际探不到。
+HTTP_PORTS="${PROXY_HTTP_PORTS:-7890 7897 7891 10809 1081 2080 8888 8118 6152 12334 20171 8080 1080}"
+SOCKS_PORTS="${PROXY_SOCKS_PORTS:-7891 10808 1080 7898 6153 2081 12335 7897 7890}"
+
+# ---------- 探测靶 ----------
+# 选靶原则：走代理路径短、无重定向、体积极小、不会被节点规则 REJECT。
+# 实测 cp.cloudflare.com 每次都能在 1s 内返回 204，是最稳的主靶。
+# 不用 gstatic/generate_204 —— 部分节点规则直接 REJECT，会误判成"代理不可用"。
+# 备用靶用于主靶被规则拦截时兜底，避免漏报整个代理。
+PROBE_PRIMARY="${PROXY_PROBE_PRIMARY:-http://cp.cloudflare.com/}"
+PROBE_FALLBACK="${PROXY_PROBE_FALLBACK:-https://registry.npmjs.org/ https://github.com/}"
+PROBE_TIMEOUT="${PROXY_PROBE_TIMEOUT:-4}"   # 单次超时（秒）
+
 
 # ---------- 缓存 ----------
 # 缓存位置：优先 XDG（不随 $TMPDIR 被清），失败则退回临时目录
@@ -51,27 +63,49 @@ detect_client() {
 # ---------- 端口可用性 ----------
 tcp_open() { (echo > "/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
 
-# HTTP 代理：真实请求验证能出网
-# 混合端口（如 Clash 的 7890）两种协议都通，HTTP 应优先；
-# 单次请求偶发超时会误判成 SOCKS，故失败后重试一次。
-http_works() {
-  local port="$1" code attempt
-  for attempt in 1 2; do
-    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
-           -x "http://127.0.0.1:${port}" https://registry.npmjs.org/ 2>/dev/null)
-    case "$code" in 200|301|302|403|404) return 0 ;; esac
+# 判定"出网成功"的状态码。000 是 curl 的连接失败/超时，其余 3xx/4xx 都算通
+# （403/404 说明代理链路已建立，只是目标站点拒绝——这恰恰证明代理可用）。
+_probe_ok() { case "$1" in 200|204|301|302|307|308|403|404|405) return 0 ;; esac; return 1; }
+
+# 用给定代理形态验证能否出网。
+# 先用单个主靶（快，通常 <1s）；失败再用备用靶逐个试。
+# 为什么要备用靶：某些节点规则会把特定域名 REJECT，只打一个目标会把
+# "规则拦截"误判成"代理不可用"，进而漏报整个代理。
+_probe_via() {
+  local kind="$1" port="$2" u code
+  local curlproxy
+  if [ "$kind" = "socks5" ]; then
+    curlproxy=(--socks5-hostname "127.0.0.1:${port}")
+  else
+    curlproxy=(-x "http://127.0.0.1:${port}")
+  fi
+
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time "$PROBE_TIMEOUT" \
+         "${curlproxy[@]}" "$PROBE_PRIMARY" 2>/dev/null)
+  _probe_ok "$code" && return 0
+
+  for u in $PROBE_FALLBACK; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time "$PROBE_TIMEOUT" \
+           "${curlproxy[@]}" "$u" 2>/dev/null)
+    _probe_ok "$code" && return 0
   done
   return 1
 }
 
-# SOCKS5 代理：走 socks5h 让代理解析 DNS
+# HTTP 代理：混合端口（如 Clash 的 7890）两种协议都通，HTTP 应优先。
+# 重试一次以抵御偶发抖动；两次都失败才判定不是 HTTP 代理。
+http_works() {
+  local port="$1"
+  _probe_via http "$port" && return 0
+  _probe_via http "$port" && return 0
+  return 1
+}
+
+# SOCKS5 代理：同样给两次机会
 socks_works() {
-  local port="$1" code attempt
-  for attempt in 1 2; do
-    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
-           --socks5-hostname "127.0.0.1:${port}" https://registry.npmjs.org/ 2>/dev/null)
-    case "$code" in 200|301|302|403|404) return 0 ;; esac
-  done
+  local port="$1"
+  _probe_via socks5 "$port" && return 0
+  _probe_via socks5 "$port" && return 0
   return 1
 }
 
@@ -177,14 +211,33 @@ cmd_env() {
   read -r type port latency _client _src <<< "$r"
   url=$(url_of "$type" "$port")
 
+  # SOCKS5 场景只导 ALL_PROXY：把 socks5:// 塞进 HTTP_PROXY 会让 Go 系工具
+  # 报 "unsupported protocol scheme" 直接失败，比不加代理更糟。
+  local hp sp no="127.0.0.1,localhost,::1"
+  if [ "$type" = "socks5" ]; then
+    hp=""; sp="$url"
+  else
+    hp="$url"; sp=""
+  fi
+
   case "$fmt" in
     ps|powershell)
-      printf '$env:HTTP_PROXY="%s"; $env:HTTPS_PROXY="%s"; $env:ALL_PROXY="%s"; $env:NO_PROXY="127.0.0.1,localhost,::1"\n' \
-        "$url" "$url" "$url"
+      if [ -n "$hp" ]; then
+        printf '$env:HTTP_PROXY="%s"; $env:HTTPS_PROXY="%s"; $env:ALL_PROXY="%s"; $env:NO_PROXY="%s"\n' \
+          "$hp" "$hp" "$hp" "$no"
+      else
+        printf '$env:ALL_PROXY="%s"; $env:NO_PROXY="%s"\n' "$sp" "$no"
+      fi
       ;;
     *)
-      printf 'export HTTP_PROXY=%s HTTPS_PROXY=%s ALL_PROXY=%s NO_PROXY=127.0.0.1,localhost,::1\n' \
-        "$url" "$url" "$url"
+      if [ -n "$hp" ]; then
+        # 大小写各导一份：curl / wget / Python 对小写更敏感
+        printf 'export HTTP_PROXY=%s HTTPS_PROXY=%s ALL_PROXY=%s http_proxy=%s https_proxy=%s all_proxy=%s NO_PROXY=%s no_proxy=%s\n' \
+          "$hp" "$hp" "$hp" "$hp" "$hp" "$hp" "$no" "$no"
+      else
+        printf 'export ALL_PROXY=%s all_proxy=%s NO_PROXY=%s no_proxy=%s\n' \
+          "$sp" "$sp" "$no" "$no"
+      fi
       ;;
   esac
 }

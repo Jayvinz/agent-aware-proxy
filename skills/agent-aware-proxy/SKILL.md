@@ -21,7 +21,7 @@ examples_en:
   - "GitHub API calls keep failing to connect"
   - "npm install keeps timing out"
   - "I have a proxy running but pip is still slow"
-version: 1.2.0
+version: 1.3.0
 author: "Jayvinz"
 license: MIT
 tags:
@@ -56,7 +56,7 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy          # 常见安装位置
 原因：全局配置是一次性写死，代理一关**所有下载全挂**，这比慢更糟。
 代理参数必须**随命令生灭**——拼在命令行上，或作为该进程的环境变量。
 
-本技能**没有** persist / unpersist 这类子命令，也不应该有。
+本技能**不含** persist / unpersist 这类子命令，也不要新增。
 
 ## 第一步：感知代理状态
 
@@ -64,7 +64,7 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy          # 常见安装位置
 bash "$SKILL/scripts/proxy.sh" status
 ```
 
-输出单行可解析，同时告诉你**哪款客户端、什么类型、哪个端口**：
+输出单行可解析，同时给出**客户端、类型、端口**三项信息：
 
 ```
 PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890 CLIENT=Clash_Verge LATENCY=545ms SOURCE=cached
@@ -76,8 +76,8 @@ PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890
 
 | 类型 | 候选端口（按优先级） |
 |---|---|
-| HTTP | 7890, 7897, 7891, 10809, 1081, 2080, 8888, 8118, 6152, 20171, 8080, 1080 |
-| SOCKS5 | 7891, 10808, 1080, 7898, 6153, 2081, 7897, 7890 |
+| HTTP | 7890, 7897, 7891, 10809, 1081, 2080, 8888, 8118, 6152, 12334, 20171, 8080, 1080 |
+| SOCKS5 | 7891, 10808, 1080, 7898, 6153, 2081, 12335, 7897, 7890 |
 
 每个端口都要通过**真实出网请求**才被采纳，所以"端口开着但不是代理"不会被误判。
 HTTP 探测失败会重试一次，避免偶发超时把 mixed 端口误判成 SOCKS。
@@ -167,17 +167,17 @@ bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
 bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
 ```
 
-有三个容易踩的点，脚本已处理：
+三个已知陷阱**脚本已内部处理**，无需人工规避：
 
-- **wget 不支持 SOCKS5**。把 `socks5://` 塞进 `http_proxy`，wget 不报错也不用它，
-  **静默回落直连**。脚本检测到 SOCKS 端口时会直接提示改用 `curl --socks5-hostname`。
-- **aria2c 不读环境变量**，只认 `--all-proxy`。
-- **Go 系工具不接受 `HTTP_PROXY=socks5://`**，会报 `unsupported protocol scheme`。
-  所以 SOCKS 场景只导 `ALL_PROXY`。
+- wget 无 SOCKS5 支持，遇到 SOCKS 端口会改提示用 curl
+- aria2c 不读环境变量，只用 `--all-proxy`
+- Go 系工具不接受 `HTTP_PROXY=socks5://`，SOCKS 场景只导 `ALL_PROXY`
+
+遇到这几条的细节与手工写法，见 `@references/tool-matrix.md` 的「下载与接口访问」一节。
 
 ## SOCKS5 场景
 
-探测到 SOCKS5 时代码会自动换语法，无需你判断：
+探测到 SOCKS5 时代码会自动换语法，无需人工判断：
 
 | 工具 | SOCKS5 生成结果 |
 |---|---|
@@ -217,17 +217,16 @@ NO_PROXY=127.0.0.1,localhost,::1 npm install
 
 ## 工具特例
 
-- **Gradle wrapper 的硬限制**：`-D` 系统属性由 JVM 读取，而 `./gradlew` 需要先下载
-  Gradle 发行版才能启动 JVM——那一步 `-D` 根本传不进去。
-  **依赖解析用 `wrap`，wrapper 下载用 `env`**：
+- **Gradle**：`-D` 只作用于已启动的 JVM，而 `./gradlew` 要先下载发行版才能起 JVM，
+  那一步 `-D` 无效。**依赖解析用 `wrap`，wrapper 下载用 `env`**；不确定时直接用下面这条，
+  它同时覆盖两个阶段：
 
   ```bash
-  eval "$(bash "$SKILL/scripts/proxy.sh" env)"   # 先导出，覆盖 wrapper 下载
+  eval "$(bash "$SKILL/scripts/proxy.sh" env)"   # 覆盖 wrapper 下载
   ./gradlew assembleDebug                        # 依赖解析也一并走代理
   ```
 
-  环境变量一次覆盖两个阶段，比只加 `-D` 更省事。用户在 Android 项目里说
-  "同步半天"时优先用这条。
+  用户在 Android 项目里说"同步半天"时优先用这条。原理见 `@references/tool-matrix.md`。
 - **Docker**：`docker pull` 不认命令行代理，也不读 shell 环境变量，只认 daemon 配置。
   这是唯一例外，属用户显式决策，先告诉用户再改。详见 `@references/tool-matrix.md`。
 - **SSH 形式的 git**：`git@github.com:x/y.git` 完全不吃 HTTP 代理。
