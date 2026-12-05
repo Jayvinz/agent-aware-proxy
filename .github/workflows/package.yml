@@ -19,7 +19,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, re, sys
-          path = "skills/proxy-accelerate/SKILL.md"
+          path = "skills/agent-aware-proxy/SKILL.md"
           text = open(path, encoding="utf8").read()
           m = re.match(r"^---\n(.*?)\n---", text, re.S)
           if not m:
@@ -35,24 +35,24 @@ jobs:
           if version != tag:
               sys.exit(f"version mismatch: SKILL.md version={version}, tag=v{tag}")
           name = re.search(r"^name:\s*[\"']?([^\"'\s]+)", fm, re.M).group(1)
-          if name != "proxy-accelerate":
-              sys.exit(f"name mismatch: {name} != proxy-accelerate")
+          if name != "agent-aware-proxy":
+              sys.exit(f"name mismatch: {name} != agent-aware-proxy")
           print(f"OK: {name} {version}")
           PY
 
       - name: Check script syntax
         run: |
-          bash -n skills/proxy-accelerate/scripts/clash.sh
-          echo "OK: clash.sh syntax valid"
+          bash -n skills/agent-aware-proxy/scripts/proxy.sh
+          echo "OK: proxy.sh syntax valid"
 
       - name: Build SkillHub zip
         run: |
           cd skills
-          zip -r "../proxy-accelerate-${GITHUB_REF_NAME#v}.zip" proxy-accelerate \
+          zip -r "../agent-aware-proxy-${GITHUB_REF_NAME#v}.zip" agent-aware-proxy \
             -x "*.DS_Store" -x "__pycache__/*" -x "_*"
 
       - name: Create GitHub Release with zip
         uses: softprops/action-gh-release@v2
         with:
-          files: proxy-accelerate-*.zip
+          files: agent-aware-proxy-*.zip
           generate_release_notes: true

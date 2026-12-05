@@ -1,35 +1,74 @@
-# proxy-accelerate
+# agent-aware-proxy
 
-一个把下载重新变快的 AI Agent 技能：它通过你本机的 Clash/V2Ray 代理加速下载，
-而且是**每次都在命令行上显式指定**，不是写死配置。
+一个 AI Agent 技能：自动找出你本机正在跑的代理软件 —— Clash、Clash Verge、Mihomo、V2Ray、
+V2RayN、Xray、sing-box、Shadowsocks、Hiddify、NekoRay、Surge、Quantumult X、Privoxy ——
+然后**每次都在命令行上显式指定**，而不是写死配置。
 
 它绝不碰 `~/.gitconfig`、`~/.npmrc`、`pip.ini` 或 shell profile。这个区别很关键：
-全局代理配置写一次，Clash 哪天不跑了，所有下载都会以 `ECONNREFUSED` 报错失败。
+全局代理配置写一次，代理哪天不跑了，所有下载都会以 `ECONNREFUSED` 报错失败。
 本技能改为按命令注入，随命令生灭，不留后遗症。
 
 English docs: [README.md](README.md).
 
 ## 它解决什么
 
-你每次都要跟 Agent 重复同一句话：*"我本地有 Clash，用它加速一下下载。"*
+你每次都要跟 Agent 重复同一句话：*"我本地有代理，加速一下下载。"*
 每个会话、每次 `npm install` 卡住、每次 `git clone` 超时。
 
-而最直觉的解法——把代理写进全局配置——是个陷阱。Clash 一关，所有项目的下载全挂，
+而最直觉的解法——把代理写进全局配置——是个陷阱。代理一关，所有项目的下载全挂，
 报错还很难懂。结果比原来更糟。
+
+还有第二个常被忽略的问题：**不是所有人都用 Clash。** 有人跑 V2RayN 的 10809，
+有人用 Shadowsocks 只有 SOCKS5 端口，有人用 sing-box 的 2080。
+写死 `7890` 只能覆盖一种客户端，对其他人全废。
 
 ## 提供什么
 
-一个技能、四个子命令、零全局写入：
+一个技能、六个子命令、零全局写入：
 
 | 命令 | 作用 |
 |---|---|
-| `clash.sh status` | 单行可解析状态：`PROXY_AVAILABLE=yes PORT=7890 LATENCY=0.37s` |
-| `clash.sh wrap <工具> ...` | 按该工具自己的语法生成代理参数，可直接粘贴 |
-| `clash.sh run <命令> ...` | 同上，但直接执行 |
-| `clash.sh check` | 代理 vs 直连耗时对比表 |
+| `proxy.sh status` | 单行可解析，含客户端、类型、端口、延迟 |
+| `proxy.sh client` | 只输出探测到的客户端名 |
+| `proxy.sh url` | 只输出代理 URL |
+| `proxy.sh env` | 输出可直接 eval 的环境变量 |
+| `proxy.sh wrap <工具> ...` | 按该工具自己的语法生成代理参数 |
+| `proxy.sh run <命令> ...` | 同上，但直接执行 |
+| `proxy.sh check` | 代理 vs 直连耗时对比表 |
 
-端口自动探测，覆盖 Clash for Windows（7890）、Clash Verge（7897）、V2RayN（10809）等。
-可用 `CLASH_PORTS=xxxx` 覆盖。
+### 探测机制
+
+先按进程名识别客户端，再用**真实出网请求**验证候选端口——所以"端口开着但不是代理"
+不会被误判。
+
+```
+PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890 CLIENT=Clash_Verge LATENCY=545ms SOURCE=cached
+```
+
+HTTP 优先、SOCKS5 兜底，两种协议都支持，且工具语法会自动适配：
+git 用 `socks5h://`、curl 用 `--socks5-hostname`、npm 用 `--proxy=socks5://`。
+
+内置端口覆盖：
+
+| 类型 | 候选端口 |
+|---|---|
+| HTTP | 7890, 7897, 7891, 10809, 1081, 2080, 8888, 8118, 6152, 20171, 8080, 1080 |
+| SOCKS5 | 7891, 10808, 1080, 7898, 6153, 2081, 7897, 7890 |
+
+端口特殊时用 `PROXY_HTTP_PORTS` / `PROXY_SOCKS_PORTS` 覆盖。
+
+### 结果缓存
+
+**探测一次约 0.5–1.5 秒，同一会话里不该反复探测。** 结果自动缓存 5 分钟：
+
+| 场景 | 表现 |
+|---|---|
+| 首次探测 | `SOURCE=live`，0.5–1.5s |
+| 命中缓存 | `SOURCE=cached`，约 0.2s |
+| 代理已关闭 | 缓存自动作废并重新探测 |
+
+缓存只存"哪个端口可用"，不存任何凭据，且端口停止监听即失效——不会出现
+"代理关了技能还以为能用"的情况。
 
 `wrap` 用的是各工具真正支持的语法，而不是到处塞环境变量：
 
@@ -53,32 +92,29 @@ cargo --config 'http.proxy="..."' build
 | HuggingFace | 0.52s | **超时** |
 | Docker Hub | 1.34s | **超时** |
 
-`clash.sh check` 会在你自己的网络环境里复现这张表。给人看这个对比，
-比讲一堆代理原理有用得多。
+`proxy.sh check` 会在你自己的网络环境里复现这张表。
 
 ## 安装
 
 ### 一句话让 Agent 装
 
-把下面这段贴给你的 Agent：
-
-> 请帮我安装 proxy-accelerate 技能：克隆仓库
-> https://github.com/Jayvinz/proxy-accelerate ，然后把 `skills/proxy-accelerate/`
+> 请帮我安装 agent-aware-proxy 技能：克隆仓库
+> https://github.com/Jayvinz/agent-aware-proxy ，然后把 `skills/agent-aware-proxy/`
 > 目录复制到你这个 Agent 加载用户级 `SKILL.md` 技能的位置（父目录不存在就创建）。
 > 装完后确认 SKILL.md 存在于该路径，并把路径告诉我。
 
 ### 手动安装
 
 ```bash
-git clone https://github.com/Jayvinz/proxy-accelerate.git
-cp -r proxy-accelerate/skills/proxy-accelerate <你的技能目录>/
+git clone https://github.com/Jayvinz/agent-aware-proxy.git
+cp -r agent-aware-proxy/skills/agent-aware-proxy <你的技能目录>/
 ```
 
 Windows（PowerShell）：
 
 ```powershell
-git clone https://github.com/Jayvinz/proxy-accelerate.git
-Copy-Item -Recurse proxy-accelerate\skills\proxy-accelerate <你的技能目录>\
+git clone https://github.com/Jayvinz/agent-aware-proxy.git
+Copy-Item -Recurse agent-aware-proxy\skills\agent-aware-proxy <你的技能目录>\
 ```
 
 不知道技能目录在哪，直接问 Agent："你从哪里加载技能？"
@@ -86,12 +122,12 @@ Copy-Item -Recurse proxy-accelerate\skills\proxy-accelerate <你的技能目录>
 ### 验证安装
 
 ```bash
-bash <你的技能目录>/proxy-accelerate/scripts/clash.sh status
+bash <你的技能目录>/agent-aware-proxy/scripts/proxy.sh status
 ```
 
-期望输出 `PROXY_AVAILABLE=yes PORT=...`。若是 `PROXY_AVAILABLE=no`，
-说明 Clash 没启动或端口不在候选列表里，见
-`skills/proxy-accelerate/references/troubleshooting.md`。
+期望输出 `PROXY_AVAILABLE=yes` 并带上探测到的客户端名。若是 `PROXY_AVAILABLE=no`，
+说明代理没启动或端口不在候选列表里，见
+`skills/agent-aware-proxy/references/troubleshooting.md`。
 
 ## 什么时候会自动触发
 
@@ -111,10 +147,10 @@ Agent 会自己用上它。
 ## 目录结构
 
 ```
-skills/proxy-accelerate/
+skills/agent-aware-proxy/
 ├── SKILL.md
 ├── scripts/
-│   └── clash.sh
+│   └── proxy.sh
 └── references/
     ├── tool-matrix.md
     └── troubleshooting.md
