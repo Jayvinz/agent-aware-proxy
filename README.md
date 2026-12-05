@@ -156,7 +156,7 @@ eval "$(bash "$SKILL/scripts/proxy.sh" env)"
 
 ### 探测与缓存
 
-首次探测 0.5–2 秒；结果缓存在 `~/.cache/agent-aware-proxy/state`，有效期 5 分钟。
+首次探测 0.5–2 秒；结果缓存在系统缓存目录下的 `agent-aware-proxy/state`（尊重 `XDG_CACHE_HOME`，未设置时用临时目录），有效期 5 分钟。
 缓存只存"哪个端口可用"，不含任何凭据，且**端口停止监听即自动作废**——不会出现
 "代理关了技能还以为能用"。
 

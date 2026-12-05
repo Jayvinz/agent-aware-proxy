@@ -22,8 +22,13 @@ PROBE_TIMEOUT="${PROXY_PROBE_TIMEOUT:-4}"   # 单次超时（秒）
 
 
 # ---------- 缓存 ----------
-# 缓存位置：优先 XDG（不随 $TMPDIR 被清），失败则退回临时目录
-CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/agent-aware-proxy"
+# 缓存位置：尊重 XDG 缓存目录约定；未设置时退回系统临时目录。
+# 内容只有「端口 + 延迟」一行纯文本，不含任何凭据。
+if [ -n "${XDG_CACHE_HOME:-}" ]; then
+  CACHE_DIR="$XDG_CACHE_HOME/agent-aware-proxy"
+else
+  CACHE_DIR="${TMPDIR:-/tmp}/agent-aware-proxy-cache"
+fi
 CACHE_FILE="$CACHE_DIR/state"
 CACHE_TTL="${PROXY_CACHE_TTL:-300}"   # 秒；0 表示禁用缓存
 

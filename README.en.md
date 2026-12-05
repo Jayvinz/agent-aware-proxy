@@ -164,7 +164,8 @@ eval "$(bash "$SKILL/scripts/proxy.sh" env)"
 
 ### Detection and caching
 
-The first probe takes 0.5–2s. Results are cached in `~/.cache/agent-aware-proxy/state` for 5 minutes.
+The first probe takes 0.5–2s. Results are cached in `agent-aware-proxy/state` under the system cache
+directory (honours `XDG_CACHE_HOME`, falls back to the temp directory) for 5 minutes.
 The cache holds only "which port works" — no credentials — and is **invalidated as soon as the port
 stops listening**, so it can never claim a dead proxy is alive.
 
