@@ -5,7 +5,7 @@ display_name_en: Agent-Aware Proxy
 description: "当下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页或调 API 失败时使用。自动探测本机代理客户端（Clash/V2Ray/sing-box/Shadowsocks/Surge 等 13 种）的 HTTP 或 SOCKS5 端口，按各工具原生语法把代理显式拼到命令行，绝不写全局配置；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、HuggingFace、Go/Rust/Maven/Gradle 与 Playwright 下载。大文件用 fetch 子命令：先直连开工，慢了自动中止并换代理断点续传，不预先测速、不误判。触发词：代理、加速、走代理、网络慢、外网访问慢、clash、v2ray、socks、请求失败、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Failed to fetch/Could not resolve host 等网络报错。端口与类型全自动探测，无需询问。仅检测本机已运行的代理服务并注入参数，不提供节点、不修改系统设置。不适用于：docker pull（需改 daemon）、ssh/scp/rsync（TCP 直连）。"
 description_zh: 自动探测本机任一常见代理客户端及其 HTTP/SOCKS5 端口，按各工具原生语法把代理显式拼进命令行；只注入不落盘，代理关闭时自动回落直连。
 description_en: Auto-detect any common local proxy client (Clash, V2Ray, sing-box, Shadowsocks, Surge, and more) plus its HTTP or SOCKS5 port, then pass the proxy explicitly on the command line. Inject-only, never writes global config.
-version: 1.7.0
+version: 1.6.5
 author: "Jayvinz"
 license: MIT
 tags:
