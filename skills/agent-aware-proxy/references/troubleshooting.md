@@ -23,8 +23,8 @@ netstat -ano | grep LISTEN | grep -E ":(7890|7897|10808|10809|1080)"
 ps -A | grep -i -E "clash|v2ray|xray|sing-box"
 lsof -iTCP -sTCP:LISTEN -P | grep -E ":(7890|7897|10808|10809|1080)"
 
-# 端口非默认时手动指定（用技能目录的绝对路径或 $SKILL 变量）
-SKILL=~/.workbuddy/skills/agent-aware-proxy
+# 端口非默认时手动指定（SKILL 指向技能目录的绝对路径）
+SKILL=<技能安装目录>/agent-aware-proxy
 PROXY_HTTP_PORTS=7897 bash "$SKILL/scripts/proxy.sh" status
 PROXY_SOCKS_PORTS=10808 bash "$SKILL/scripts/proxy.sh" status
 ```
