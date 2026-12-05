@@ -2,149 +2,47 @@
 
 # agent-aware-proxy
 
-一个 AI Agent 技能：自动找出你本机正在跑的代理软件 —— Clash、Clash Verge、Mihomo、V2Ray、
-V2RayN、Xray、sing-box、Shadowsocks、Hiddify、NekoRay、Surge、Quantumult X、Privoxy ——
-然后**每次都在命令行上显式指定**，而不是写死配置。
+**自动找出你本机正在跑的代理，把代理参数显式拼进每一条命令。**
 
-它绝不碰 `~/.gitconfig`、`~/.npmrc`、`pip.ini` 或 shell profile。这个区别很关键：
-全局代理配置写一次，代理哪天不跑了，所有下载都会以 `ECONNREFUSED` 报错失败。
-本技能改为按命令注入，随命令生灭，不留后遗症。
+支持 Clash Verge、Mihomo、V2RayN、sing-box、Shadowsocks、Surge 等 14 种客户端 ·
+HTTP 与 SOCKS5 双协议 · 8 个子命令 · 支持 pip / npm / git / Gradle / Maven / curl 等 20+ 种工具
 
-English docs: [README.en.md](README.en.md).
+> **核心承诺：只注入，不落盘。**
+> 绝不写 `~/.gitconfig`、`~/.npmrc`、`pip.ini`、`~/.cargo/config.toml` 或 shell profile。
+> 代理参数随命令生灭——代理关了，你的项目不会跟着一起坏。
 
-## 它解决什么
+[English](README.en.md) · [安装](#安装) · [用法](#用法) · [支持范围](#支持范围) · [它不做的事](#三件它故意不做的事)
+
+---
+
+## 问题
 
 你每次都要跟 Agent 重复同一句话：*"我本地有代理，加速一下下载。"*
-每个会话、每次 `pip install` 卡在 `Collecting`、每次 Gradle 同步依赖转圈半天。
+每个新会话、每次 `pip install` 卡在 `Collecting`、每次 Gradle 同步转半天。
 
-而最直觉的解法——把代理写进全局配置——是个陷阱。代理一关，所有项目的下载全挂，
-报错还很难懂。结果比原来更糟。
+最直觉的解法——把代理写进全局配置——是**陷阱**。代理一关，所有项目的下载全挂，
+报错还很难懂（`ECONNREFUSED`），结果比原来更糟。
 
-还有第二个常被忽略的问题：**不是所有人都用 Clash。** 有人跑 V2RayN 的 10809，
-有人用 Shadowsocks 只有 SOCKS5 端口，有人用 sing-box 的 2080。
-写死 `7890` 只能覆盖一种客户端，对其他人全废。
+第二个常被忽略的问题：**不是所有人都用 Clash。** 有人跑 V2RayN 的 10809，有人用
+Shadowsocks 只有 SOCKS5 端口，有人用 sing-box 的 2080。写死 `7890` 只覆盖一种客户端。
 
-## 提供什么
-
-一个技能、六个子命令、零全局写入：
-
-| 命令 | 作用 |
-|---|---|
-| `proxy.sh status` | 单行可解析，含客户端、类型、端口、延迟 |
-| `proxy.sh client` | 只输出探测到的客户端名 |
-| `proxy.sh url` | 只输出代理 URL |
-| `proxy.sh env` | 输出可直接 eval 的环境变量 |
-| `proxy.sh wrap <工具> ...` | 按该工具自己的语法生成代理参数 |
-| `proxy.sh run <命令> ...` | 同上，但直接执行 |
-| `proxy.sh check` | 代理 vs 直连耗时对比表 |
-
-### 探测机制
-
-先按进程名识别客户端，再用**真实出网请求**验证候选端口——所以"端口开着但不是代理"
-不会被误判。
+## 它怎么做
 
 ```
-PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890 CLIENT=Clash_Verge LATENCY=545ms SOURCE=cached
+① 按进程名识别客户端        ② 用真实出网请求验证端口        ③ 按工具原生语法注入
+   verge-mihomo → Clash      cp.cloudflare.com 返回 204        pip ... --proxy http://...
 ```
 
-HTTP 优先、SOCKS5 兜底，两种协议都支持，且工具语法会自动适配：
-git 用 `socks5h://`、curl 用 `--socks5-hostname`、npm 用 `--proxy=socks5://`。
+第 ② 步很关键：光看端口开着不够，**必须真的能出网**才算数。所以"端口开着但不是代理"
+不会被误判，节点挂掉也会被发现。
 
-内置端口覆盖：
-
-| 类型 | 候选端口 |
-|---|---|
-| HTTP | 7890, 7897, 7891, 10809, 1081, 2080, 8888, 8118, 6152, 20171, 8080, 1080 |
-| SOCKS5 | 7891, 10808, 1080, 7898, 6153, 2081, 7897, 7890 |
-
-端口特殊时用 `PROXY_HTTP_PORTS` / `PROXY_SOCKS_PORTS` 覆盖。
-
-### 结果缓存
-
-**探测一次约 0.5–1.5 秒，同一会话里不该反复探测。** 结果自动缓存 5 分钟：
-
-| 场景 | 表现 |
-|---|---|
-| 首次探测 | `SOURCE=live`，0.5–1.5s |
-| 命中缓存 | `SOURCE=cached`，约 0.2s |
-| 代理已关闭 | 缓存自动作废并重新探测 |
-
-缓存只存"哪个端口可用"，不存任何凭据，且端口停止监听即失效——不会出现
-"代理关了技能还以为能用"的情况。
-
-`wrap` 用的是各工具真正支持的语法，而不是到处塞环境变量：
-
-```bash
-git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=... clone URL
-npm install --proxy=http://127.0.0.1:7890 --https-proxy=...
-pip install requests --proxy http://127.0.0.1:7890
-curl -x http://127.0.0.1:7890 URL
-wget -e use_proxy=yes -e http_proxy=... URL
-aria2c --all-proxy=http://127.0.0.1:7890 URL
-cargo --config 'http.proxy="..."' build
-gradle -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890 build
-```
-
-### 普通文件下载也在覆盖范围
-
-不只是"装依赖"。抓网页、下文件、调外部 API 都算：
-
-```bash
-proxy.sh run curl -L -o model.bin https://example.com/model.bin
-proxy.sh run curl -s https://api.github.com/repos/x/y
-proxy.sh run aria2c -x 8 https://example.com/big.iso
-```
-
-这里有三个不查文档就查不出来的坑，脚本已经避开：
-
-**wget 不支持 SOCKS5。** 把 `socks5://` 写进 `http_proxy` 环境变量，wget 既不报错
-也不使用它，**静默回落到直连**。这是最坑的一种失败——你以为加了代理，其实在裸连。
-只有 SOCKS 端口时脚本会直接提示改用 `curl --socks5-hostname`。
-
-**aria2c 完全不读 `HTTP_PROXY`。** 它只认 `--all-proxy` 这类命令行参数，
-塞环境变量等于没塞。
-
-**Go 系工具不接受 `HTTP_PROXY=socks5://`。** 会直接报 `unsupported protocol scheme`。
-所以 SOCKS 场景下脚本只导 `ALL_PROXY`，不碰 `HTTP_PROXY`；HTTP 场景则大小写各导一份，
-因为 curl / wget 这些对小写更敏感。
-
-### Gradle 的一个硬限制
-
-Gradle 通过 JVM 系统属性读代理，所以 `-D` 能生效。但要注意：
-
-**Gradle wrapper 下载发行版那一步，`-D` 传不进去。** 因为 `./gradlew` 本身就是个脚本，
-它要先下到 Gradle 发行版才能跑起来，那时 JVM 还没启动，系统属性无从谈起。
-
-这一步只能靠 `HTTP_PROXY` 环境变量或 `gradle.properties` 里的 `systemProp.*`。
-本技能的做法是先导出环境变量再调：
-
-```bash
-SKILL=~/.workbuddy/skills/agent-aware-proxy   # 换成你的实际安装路径
-eval "$(bash "$SKILL/scripts/proxy.sh" env)"
-./gradlew build
-```
-
-环境变量同时覆盖了 wrapper 下载和后续依赖解析，是最省事的方式。
-
-## 实测数据，不是推测
-
-在中国大陆网络的机器上，某些站点对直连不是"慢"，是**直接死**：
-
-| 目标 | 走代理 | 直连 |
-|---|---|---|
-| npm registry | 0.39s | 0.92s |
-| PyPI | 2.2s | **15s 超时** |
-| HuggingFace | 0.52s | **超时** |
-| Docker Hub | 1.34s | **超时** |
-
-`proxy.sh check` 会在你自己的网络环境里复现这张表。
-
-注意最后一行测的是 `registry-1.docker.io` 的**可达性**，不是 `docker pull` 的速度——
-后者由 daemon 发请求，命令行的代理管不到（见下文「三件它故意不做的事」）。
+探测结果缓存 5 分钟（见[探测与缓存](#探测与缓存)），同一会话里不会反复探。
 
 ## 安装
 
-### 一句话让 Agent 装
+### 让 Agent 自己装
+
+把下面这段直接发给你的 Agent：
 
 > 请帮我安装 agent-aware-proxy 技能：克隆仓库
 > https://github.com/Jayvinz/agent-aware-proxy ，然后把 `skills/agent-aware-proxy/`
@@ -165,56 +63,254 @@ git clone https://github.com/Jayvinz/agent-aware-proxy.git
 Copy-Item -Recurse agent-aware-proxy\skills\agent-aware-proxy <你的技能目录>\
 ```
 
-不知道技能目录在哪，直接问 Agent："你从哪里加载技能？"
+`<你的技能目录>` 是 Agent 扫描 `SKILL.md` 格式技能的那个文件夹。不确定在哪，直接问它：
+"你从哪里加载技能？"
 
 ### 验证安装
 
 ```bash
-bash <你的技能目录>/agent-aware-proxy/scripts/proxy.sh status
+SKILL=~/.workbuddy/skills/agent-aware-proxy   # 换成你的实际安装路径
+bash "$SKILL/scripts/proxy.sh" status
 ```
 
-期望输出 `PROXY_AVAILABLE=yes` 并带上探测到的客户端名。若是 `PROXY_AVAILABLE=no`，
-说明代理没启动或端口不在候选列表里，见
-`skills/agent-aware-proxy/references/troubleshooting.md`。
+期望输出：
+
+```
+PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890 CLIENT=Clash_Verge LATENCY=371ms SOURCE=live
+```
+
+| 字段 | 含义 |
+|---|---|
+| `TYPE` | `http` 或 `socks5` |
+| `CLIENT` | 识别到的客户端名，空格以下划线表示（`Clash_Verge` = Clash Verge） |
+| `SOURCE` | `live` 首次探测 / `cached` 命中缓存 |
+| `LATENCY` | 探测往返耗时 |
+
+拿到 `PROXY_AVAILABLE=no` 且退出码 1，说明代理没启动或端口不在候选列表——见
+[troubleshooting.md](skills/agent-aware-proxy/references/troubleshooting.md)。
+
+## 用法
+
+### 命令一览
+
+```bash
+SKILL=~/.workbuddy/skills/agent-aware-proxy
+```
+
+| 子命令 | 输出 | 什么时候用 |
+|---|---|---|
+| `status` | 单行 `KEY=VALUE` | **Agent 感知入口，先跑这个** |
+| `client` | 客户端名 | 只想确认"检测到了什么" |
+| `url` | 代理 URL | 传给不认识代理的工具，自己拼 |
+| `env [shell\|ps]` | `export ...` 语句 | `eval` 后整个 shell 会话复用，免重复探测 |
+| `wrap <工具> ...` | 可粘贴的完整命令 | 需要看到或复制实际命令 |
+| `run <命令> ...` | 直接执行 | 不关心语法，只要它跑起来 |
+| `check` | 代理 vs 直连耗时表 | 证明代理确实更快 |
+| `cache [show\|clear]` | 缓存内容 / 清空 | 排查"为什么它说没代理" |
+
+不带参数执行等价于 `status`。
+
+### 典型场景
+
+**装依赖**——用 `run` 最省事，它自动套对该工具的语法：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" run pip install -r requirements.txt
+bash "$SKILL/scripts/proxy.sh" run npm install
+bash "$SKILL/scripts/proxy.sh" run git clone https://github.com/x/y.git
+```
+
+**下文件 / 抓网页 / 调 API**——同样是 `run`，不只是"装依赖"：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
+bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
+bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
+```
+
+**一整个会话都走代理**——导出环境变量，后续命令免探测：
+
+```bash
+eval "$(bash "$SKILL/scripts/proxy.sh" env)"     # PowerShell 用 env ps
+npm install && pip install -r req.txt && cargo build
+```
+
+> 这是**当前进程**的环境变量，不是全局配置。关掉终端即消失，不影响其他程序。
+
+**只看命令不执行**——`wrap` 输出可直接粘贴：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" wrap gradle assembleDebug
+# → gradle -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=7890 ... assembleDebug
+```
+
+加 `WRAP_PURE=1` 只输出命令本体、不带注释，便于程序取用。
+
+**Gradle / Android 项目同步慢**——用 `env` 而不是 `wrap`，理由见
+[Gradle 的硬限制](#gradle-的一个硬限制)：
+
+```bash
+eval "$(bash "$SKILL/scripts/proxy.sh" env)"
+./gradlew assembleDebug
+```
+
+### 探测与缓存
+
+首次探测 0.5–2 秒；结果缓存在 `~/.cache/agent-aware-proxy/state`，有效期 5 分钟。
+缓存只存"哪个端口可用"，不含任何凭据，且**端口停止监听即自动作废**——不会出现
+"代理关了技能还以为能用"。
+
+| 环境变量 | 作用 |
+|---|---|
+| `PROXY_CACHE_TTL=0` | 本次禁用缓存 |
+| `PROXY_NO_CACHE=1` | 本次强制重探，且不写缓存 |
+| `PROXY_HTTP_PORTS=...` | 覆盖 HTTP 候选端口（空格分隔） |
+| `PROXY_SOCKS_PORTS=...` | 覆盖 SOCKS5 候选端口 |
+| `PROXY_PROBE_PRIMARY=...` | 换主探测靶（默认 `http://cp.cloudflare.com/`） |
+| `PROXY_PROBE_TIMEOUT=4` | 单次探测超时（秒） |
+| `WRAP_PURE=1` | `wrap` 只输出命令本体 |
+
+`PROXY_NO_CACHE=1` 时**既不读也不写**缓存。这点是有意设计的：否则一次临时探测
+（比如试验新的端口候选）会污染真实缓存，让后续 `status` 读到假结果。
+
+## 支持范围
+
+### 客户端（14 种）
+
+Clash Verge · Mihomo · Clash · V2RayN · Xray · V2Ray · sing-box · Hiddify ·
+NekoRay · Shadowsocks · Trojan · Surge · Quantumult X · Privoxy
+
+按**进程名**识别，不依赖配置文件。识别到客户端名只用于展示和日志，真正决定能不能用的
+是端口探测——所以**不在这个列表里的客户端也能用**，只要它监听在候选端口上，或用
+`PROXY_HTTP_PORTS` 指定。
+
+### 工具语法
+
+`wrap` / `run` 按各工具**真正支持的语法**注入，而不是到处塞环境变量。
+以下是实测输出（HTTP 代理场景，`127.0.0.1:7890`）：
+
+| 工具 | 生成形式 |
+|---|---|
+| `pip` / `pip3` | `--proxy http://...` |
+| `npm` / `npx` / `pnpm` / `pnpx` | `--proxy=... --https-proxy=...` |
+| `yarn` | `--proxy ... --https-proxy ...` |
+| `git` | `-c http.proxy=... -c https.proxy=...` |
+| `curl` | `-x http://...` |
+| `wget` / `wget2` | `-e use_proxy=yes -e http_proxy=... -e https_proxy=...` |
+| `aria2c` | `--all-proxy=...` |
+| `httpie` / `xh` / `curlie` / `http` | `--proxy=http:... --proxy=https:...` |
+| `cargo` | `--config http.proxy="..."` |
+| `gradle` / `mvn`（含 wrapper） | `-Dhttp.proxyHost=... -Dhttp.proxyPort=... -Dhttps.*` |
+| 其余工具 | 兜底注入 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及小写变体 |
+
+SOCKS5 场景会自动换语法：git 用 `socks5h://`（让代理解析 DNS，避开污染）、
+curl 用 `--socks5-hostname`、其余用 `--socks5://`。
+
+完整对照与手工写法见
+[tool-matrix.md](skills/agent-aware-proxy/references/tool-matrix.md)。
+
+### 端口
+
+| 类型 | 候选端口（按优先级） |
+|---|---|
+| HTTP | 7890, 7897, 7891, 10809, 1081, 2080, 8888, 8118, 6152, 12334, 20171, 8080, 1080 |
+| SOCKS5 | 7891, 10808, 1080, 7898, 6153, 2081, 12335, 7897, 7890 |
+
+HTTP 优先、SOCKS5 兜底。HTTP 探测失败会重试一次，避免偶发抖动把 mixed 端口
+（如 Clash 的 7890，两种协议都通）误判成 SOCKS。
+
+### 三个脚本已经避开的坑
+
+这些陷阱不查文档查不出来，脚本内部已处理，**你不需要记**：
+
+**wget 不支持 SOCKS5。** 把 `socks5://` 写进 `http_proxy`，wget 既不报错也不用它，
+**静默回落到直连**。你以为加了代理，其实在裸连。只有 SOCKS 端口时脚本会直接提示改用
+`curl --socks5-hostname`。
+
+**aria2c 完全不读 `HTTP_PROXY`。** 它只认 `--all-proxy` 这类命令行参数，塞环境变量等于没塞。
+
+**Go 系工具不接受 `HTTP_PROXY=socks5://`。** 会直接报 `unsupported protocol scheme`，
+比不加代理更糟。所以 SOCKS 场景只导 `ALL_PROXY`，不碰 `HTTP_PROXY`；HTTP 场景则大小写
+各导一份，因为 curl / wget / Python 对小写更敏感。
+
+### Gradle 的一个硬限制
+
+Gradle 通过 JVM 系统属性读代理，所以 `-D` 能生效。但**用 `./gradlew` 时，下载发行版
+那一步 `-D` 传不进去**——`gradlew` 是个脚本，得先下到 Gradle 发行版才能启动 JVM，
+那时系统属性无从谈起。
+
+所以：**依赖解析用 `wrap`，wrapper 下载用 `env`。** 拿不准就直接用 `env`，两个阶段一起覆盖。
+
+## 实测数据
+
+以下是在 Clash Verge（HTTP 7890）环境下的实测结果，方法为
+`curl -w '%{http_code} %{time_total}'`，单次超时 15 秒：
+
+| 目标 | 走代理 | 直连 |
+|---|---|---|
+| npm registry | 0.48s | 1.02s |
+| GitHub | 0.65s | **15.0s 超时** |
+| PyPI | 2.96s | **15.0s 超时** |
+| HuggingFace | 0.50s | **超时** |
+| Docker Hub | 1.11s | **超时** |
+
+在中国大陆网络下，这些站点对直连不是"慢"，是**直接死**。
+
+`proxy.sh check` 会在你自己的网络里复现这张表——比任何原理讲解都有说服力。
+数字随节点和时段波动，看量级不看小数。
+
+> **Docker Hub 那行测的是 `registry-1.docker.io` 的可达性，不是 `docker pull` 的速度。**
+> 后者由 daemon 发请求，命令行代理管不到（见下节）。
+
+## 三件它故意不做的事
+
+**`docker pull`。** Docker CLI 既不认命令行代理参数，也不读 shell 环境变量，只认 daemon 配置
+（`~/.docker/config.json` 的 `proxies.default`，或 Docker Desktop 的 Settings → Resources → Proxies）。
+这是唯一真正需要改配置文件的情况，所以技能选择**告诉你**，而不是偷偷改。详见
+[tool-matrix.md](skills/agent-aware-proxy/references/tool-matrix.md#docker-pull)。
+
+**SSH 形式的 git。** `git@github.com:user/repo.git` 完全无视 `HTTP_PROXY`。
+技能会建议换成 HTTPS URL，而不是带着你配 `ProxyCommand`。
+
+**`ssh` / `scp` / `rsync`。** 这些走 TCP 而非 HTTP，代理环境变量对它们无效。
+硬塞变量只会让你以为生效了。技能会原样输出命令，并附 `ProxyCommand` 写法供你自选。
 
 ## 什么时候会自动触发
 
-技能的 description 里写足了触发条件，所以当命令报 `ETIMEDOUT`、`ECONNRESET`、
+技能的 `description` 里写足了触发条件，所以当命令报 `ETIMEDOUT`、`ECONNRESET`、
 `Failed to fetch`、`Could not resolve host`，或你说出下面这类话时，Agent 会自己用上它：
 
 | 你会怎么说 | 实际卡在哪 |
 |---|---|
-| "pip 装依赖卡在 Collecting 不动" | PyPI 直连超时 |
+| "pip 装依赖卡在 Collecting" | PyPI 直连超时 |
 | "Gradle 同步依赖转半天" | Maven Central / Google Maven 拉不动 |
 | "npm install 装不下来" | registry 握手慢 |
 | "用 curl 下个文件老是超时" | 目标站点直连不通 |
 | "wget 速度只有几十 K" | 国际链路被限速 |
 | "调 GitHub API 连不上" | api.github.com 握手失败 |
 | "下载模型一直失败" | HuggingFace 连不上 |
-| "docker pull 卡住" | Docker Hub 被墙（需另配 daemon） |
+| "docker pull 卡住" | Docker Hub 被墙（需另配 daemon，见上） |
 
-## 三件它故意不做的事
+## 依赖
 
-**`docker pull`。** Docker CLI 既不认命令行代理参数，也不读 shell 环境变量，只认 daemon 配置。
-这是唯一真正需要改配置文件的情况，所以技能选择告诉你，而不是偷偷改。
-详见 `references/tool-matrix.md`。
+| 依赖 | 为什么需要 | 缺失时 |
+|---|---|---|
+| **bash ≥ 4** | 依赖 `/dev/tcp`、`${var//x/y}` 等特性 | 无法运行（macOS 自带 bash 3.2 需自装新版） |
+| **curl ≥ 7.30** | 端口探测靠它发真实请求；`check` 也用它测速 | 探测恒失败，`status` 永远返回 `no` |
+| GNU `date` | 计算探测耗时（`date +%s%N`） | 可运行，`LATENCY` 显示异常值 |
 
-**SSH 形式的 git。** `git@github.com:user/repo.git` 完全无视 `HTTP_PROXY`。
-技能会建议你换成 HTTPS URL，而不是带着你配 `ProxyCommand`。
-
-**`ssh` / `scp` / `rsync`。** 这些走 TCP 而不是 HTTP，代理环境变量对它们无效。
-硬塞环境变量只会让你以为生效了。技能会原样输出命令并附上 `ProxyCommand` 写法供你自选。
+Windows 上用 Git Bash 或 WSL 均可；PowerShell 原生不支持 `.sh`，需经由 bash 调用。
 
 ## 目录结构
 
 ```
 skills/agent-aware-proxy/
-├── SKILL.md
+├── SKILL.md                        # 技能说明书（Agent 读这个）
 ├── scripts/
-│   └── proxy.sh
+│   └── proxy.sh                    # 全部逻辑（单文件，无外部依赖）
 └── references/
-    ├── tool-matrix.md
-    └── troubleshooting.md
+    ├── tool-matrix.md              # 各工具原生代理语法对照
+    └── troubleshooting.md          # 8 类常见故障排查
 ```
 
 ## 许可

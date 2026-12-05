@@ -147,10 +147,9 @@ bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
 
 只认 HTTP 代理的工具遇到纯 SOCKS 端口会失败。此时提示用户让客户端**同时开启 HTTP 端口**
 （Clash 系列的 7890 通常是 mixed 端口，两种协议都吃）。
-| 其他 | 只导 `ALL_PROXY`/`all_proxy`，不塞 `HTTP_PROXY` |
 
-只认 HTTP 代理的工具遇到纯 SOCKS 端口会失败。此时提示用户让客户端**同时开启 HTTP 端口**
-（Clash 系列的 7890 通常是 mixed 端口，两种协议都吃）。
+只走 TCP 的工具（ssh/scp/rsync）不吃任何代理变量，见下方「工具特例」。兜底分支只导
+`ALL_PROXY`/`all_proxy`，不塞 `HTTP_PROXY`。
 
 ## 手动拼（当工具不在表里）
 
