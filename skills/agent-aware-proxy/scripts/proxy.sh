@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proxy.sh — agent-aware-proxy
 # 探测本机常用代理软件的本地端口，并按各工具原生语法把代理显式拼到命令行上。
-# 设计原则：只读探测 + 按次注入。绝不写入任何全局配置（gitconfig/npmrc/pip.ini/shell profile）。
+# 设计原则：只读探测 + 按次注入。绝不写入任何全局配置（各工具的全局配置、shell 启动脚本）。
 set -uo pipefail
 
 # ---------- 候选端口 ----------
@@ -34,6 +34,7 @@ CACHE_TTL="${PROXY_CACHE_TTL:-300}"   # 秒；0 表示禁用缓存
 
 c_green() { printf '\033[32m%s\033[0m\n' "$1"; }
 c_red()   { printf '\033[31m%s\033[0m\n' "$1"; }
+c_yellow(){ printf '\033[33m%s\033[0m\n' "$1"; }
 c_dim()   { printf '\033[90m%s\033[0m\n' "$1"; }
 
 # ---------- 识别代理客户端 ----------
@@ -189,6 +190,348 @@ probe() {
 }
 
 url_of() { [ "$1" = "http" ] && echo "http://127.0.0.1:$2" || echo "socks5://127.0.0.1:$2"; }
+
+# ---------- 两条路实测对比 ----------
+# 解决的真实问题：小请求通 ≠ 大文件能下。
+# 实测 services.gradle.org：HEAD 请求 0.98s 正常返回，但直连 5s 只拿到 0.9MB，
+# 而走代理 5s 拿到 84MB —— 相差约 90 倍。只看"站点可达"必然误判。
+#
+# 所以判据不是"能不能访问"，而是"同样的下载动作，哪条路真的更快"。
+# 这样不依赖 ICMP ping（很多服务器不回应），也不依赖地理/国别假设——
+# 直连更快就走直连，代理更快就走代理，在任何网络环境下都成立。
+#
+# 注意：这里只是**预估**，用于无法接管下载过程的场景（如 ./gradlew、npm install）。
+# 能接管下载时用 fetch（见下），它不预先测速，而是边下边判、慢就换路。
+
+BENCH_SECS="${PROXY_BENCH_SECS:-2}"          # 每轮测多久
+BENCH_ROUNDS="${PROXY_BENCH_ROUNDS:-2}"      # 每条路测几轮，取最快的一轮
+BENCH_RANGE="${PROXY_BENCH_RANGE:-8388608}"  # 单轮最多读多少字节（8MB），防流量浪费
+BENCH_OK="${PROXY_BENCH_OK:-1048576}"        # 直连达到此速度（1MB/s）就不必再测代理
+
+# 限时截断下载，输出 "<字节数> <速度>"
+# -r 限制单轮最多读 BENCH_RANGE 字节，避免为了测速白下整个大文件；
+# --max-time 兜住慢链路。真的下完了 speed_download 仍按实际耗时算，不会虚高。
+_measure_throughput() {
+  local url="$1" use_proxy="$2" proxy_url="$3" out
+  local pflag=()
+  if [ "$use_proxy" = "1" ]; then
+    case "$proxy_url" in
+      socks5://*) pflag=(--socks5-hostname "${proxy_url#socks5://}") ;;
+      *)          pflag=(-x "$proxy_url") ;;
+    esac
+  else
+    pflag=(--noproxy '*')
+  fi
+
+  out=$(curl -sL "${pflag[@]}" --max-time "$BENCH_SECS" -r "0-$BENCH_RANGE" \
+        -o /dev/null -w '%{size_download} %{speed_download}' "$url" 2>/dev/null)
+  echo "${out:-0 0}"
+}
+
+# 多轮采样取最快的一轮。
+# 单轮不可靠：同一条链路连测三次可能从 40KB/s 跳到 4.6MB/s。
+# 判断关心的是「这条路能跑多快」，抖动属于噪声，取最大值才是对能力的估计。
+# 输出 "<最大速度> <该轮字节数>"
+_best_speed() {
+  local url="$1" use_proxy="$2" proxy_url="$3"
+  local i out size spd best=0 best_size=0
+  for i in $(seq 1 "$BENCH_ROUNDS"); do
+    out=$(_measure_throughput "$url" "$use_proxy" "$proxy_url")
+    size=$(_to_int "${out%% *}")
+    spd=$(_to_int "${out##* }")
+    if [ "$spd" -gt "$best" ]; then best="$spd"; best_size="$size"; fi
+  done
+  echo "$best $best_size"
+}
+
+_host_of() {
+  local h="${1#*://}"
+  h="${h%%/*}"
+  h="${h%%:*}"
+  echo "$h"
+}
+
+# 把 curl -w 的输出转成整数（该值可能带小数，也可能为空）
+_to_int() {
+  local v="${1:-0}"
+  v="${v%%.*}"
+  case "$v" in ''|*[!0-9]*) v=0 ;; esac
+  echo "$v"
+}
+
+_fmt_bytes() {
+  local b="$1"
+  if [ "$b" -ge 1048576 ]; then
+    echo "$((b / 1048576)).$(( (b % 1048576) * 10 / 1048576 ))MB"
+  elif [ "$b" -ge 1024 ]; then
+    echo "$((b / 1024))KB"
+  else
+    echo "${b}B"
+  fi
+}
+
+_fmt_speed() {
+  local s="$1"
+  if [ "$s" -ge 1048576 ]; then
+    echo "$((s / 1048576)).$(( (s % 1048576) * 10 / 1048576 ))MB/s"
+  elif [ "$s" -ge 1024 ]; then
+    echo "$((s / 1024))KB/s"
+  else
+    echo "${s}B/s"
+  fi
+}
+
+# ---------- race：两条路各下一小段，谁快用谁 ----------
+# 判据是「同样的下载动作，哪条路真的更快」，不是 IP 归属地、也不是 ICMP 可达性。
+# 因此不限地域：直连快就走直连，代理快就走代理，换到任何网络环境都成立。
+#
+# 适用：下载过程不由本脚本接管，只能事前给个建议（如 ./gradlew、npm install）。
+# 代价：要先花几秒测速。能接管下载时用 fetch，它一遍就下完，不做预赛。
+cmd_race() {
+  local target="${1:-}"
+  if [ -z "$target" ]; then
+    c_red "用法: $0 race <URL 或 域名>"; return 1
+  fi
+
+  # 只给了域名时补上 https://，否则 curl 会当成协议错误
+  case "$target" in
+    *://*) : ;;
+    *)     target="https://$target" ;;
+  esac
+
+  local host
+  host=$(_host_of "$target")
+  [ -z "$host" ] && { c_red "无法从 '$target' 解析出主机名"; return 1; }
+
+  local r type port latency _c _s url
+  if r=$(probe); then
+    read -r type port latency _c _s <<< "$r"
+    url=$(url_of "$type" "$port")
+  else
+    echo "RACE=direct HOST=$host PROXY_AVAILABLE=no"
+    c_dim "无可用代理，只能直连" >&2
+    return 0
+  fi
+
+  # 先测直连。直连已经够快就不必再花时间测代理——这是最常见的情形（装依赖走官方源）
+  local d_spd d_size p_spd p_size
+  read -r d_spd d_size <<< "$(_best_speed "$target" 0 "")"
+  local verdict reason
+  if [ "$d_spd" -ge "$BENCH_OK" ]; then
+    p_spd=0; p_size=0
+    verdict="direct"; reason="直连已达 $(_fmt_speed "$BENCH_OK") 以上，无需代理"
+  else
+    read -r p_spd p_size <<< "$(_best_speed "$target" 1 "$url")"
+
+    if [ "$d_size" -eq 0 ] && [ "$p_size" -eq 0 ]; then
+      # 两条路都拿不到字节：通常是 URL 需要登录、方法不对，或本机整体断网
+      verdict="unknown"; reason="两条路都没取到数据，检查 URL 是否可直接下载"
+    elif [ "$p_size" -eq 0 ]; then
+      verdict="direct"; reason="代理取不到数据，直连可用"
+    elif [ "$d_size" -eq 0 ]; then
+      verdict="proxy";  reason="直连取不到数据，代理可用"
+    elif [ "$p_spd" -gt $(( d_spd * 150 / 100 )) ]; then
+      verdict="proxy";  reason="代理实测更快"
+    elif [ "$d_spd" -gt $(( p_spd * 150 / 100 )) ]; then
+      verdict="direct"; reason="直连实测更快"
+    else
+      # 差距不到 1.5 倍，属抖动范围。小文件两条路都能下完，直连即可，省一次转发
+      verdict="direct"; reason="两条路实测相当"
+    fi
+  fi
+
+  echo "RACE=$verdict HOST=$host PROXY=$url DIRECT=$(_fmt_speed "$d_spd") VIA=$(_fmt_speed "$p_spd")"
+
+  case "$verdict" in
+    proxy|direct)
+      c_dim "实测：直连 $(_fmt_speed "$d_spd")，代理 $(_fmt_speed "$p_spd") → 建议$([ "$verdict" = proxy ] && echo 走代理 || echo 直连)" >&2
+      ;;
+    *) c_dim "$reason" >&2 ;;
+  esac
+  [ "$verdict" = "unknown" ] && return 1
+  return 0
+}
+
+# ---------- fetch：开始下载，慢了立刻换代理接着下 ----------
+# 设计要点：不预先测速，直接下真东西。快的时候和普通下载毫无区别，零额外开销。
+#
+# 「慢」的判据不是速度绝对值，而是**耗时超出预期**。
+# 固定速度阈值行不通：实测 258KB/s 下 5.5MB 要 22 秒，人已经不耐烦了，
+# 但 258KB/s 高于任何"像样的"阈值；而同样 258KB/s 下 300MB 更该早切。
+# 所以按文件大小算时间预算：预估耗时超过预算就中止、换代理续传。
+#
+#   可接受速度 = max(PROXY_FETCH_MIN_SPEED, 大小 ÷ PROXY_FETCH_MAX_SECS)
+#   到点没下完就断，换路。已下的字节用 -C - 续传，不重下。
+#
+# 参数：fetch <URL> [输出文件]
+# 环境变量：
+#   PROXY_FETCH_MAX_SECS  直连最多容忍多少秒（默认 20）
+#   PROXY_FETCH_MIN_SPEED 速度下限，小文件兜底（字节/秒，默认 1MB/s）
+#   PROXY_FETCH_NO_PROXY  设为 1 则只用直连，不换代理
+# 退出码：0 成功；1 失败（含两条路都失败）
+cmd_fetch() {
+  local url="${1:-}" out="${2:-}"
+  if [ -z "$url" ]; then
+    c_red "用法: $0 fetch <URL> [输出文件]"; return 1
+  fi
+  case "$url" in
+    *://*) : ;;
+    *)     url="https://$url" ;;
+  esac
+
+  # 没指定输出文件就用 URL 末段
+  if [ -z "$out" ]; then
+    out="${url%%\?*}"
+    out="${out##*/}"
+    [ -z "$out" ] && out="index.html"
+  fi
+
+  local host; host=$(_host_of "$url")
+  local label; label="$(basename "$out")"
+  local budget="${PROXY_FETCH_MAX_SECS:-20}"
+  local min_speed="${PROXY_FETCH_MIN_SPEED:-1048576}"
+
+  # 先问文件多大（拿不到就按 0 处理，退化为纯时间上限）
+  local total; total=$(_remote_size "$url")
+  local limit="$budget" need=0
+  if [ "$total" -gt 0 ]; then
+    # 按「预算内下完」反推该多快，太慢就别耗着
+    need=$(( total / budget ))
+    [ "$need" -lt "$min_speed" ] && need="$min_speed"
+    limit=$(( total / need + 1 ))
+    [ "$limit" -lt 6 ] && limit=6          # 至少给 6 秒，别把秒传的小文件误杀
+    [ "$limit" -gt "$budget" ] && limit="$budget"
+  fi
+
+  local t0; t0=$(date +%s)
+  local PURL=""
+
+  # 双重熔断：
+  #   --speed-limit/--speed-time  连续 stall 秒达不到 need 就先断（早发现，几秒内）
+  #   --max-time                  兜底总时长（应对断续抖动，速度均值达标但总超时）
+  # 没有 --speed-time 的话，40KB/s 的链路会把整个预算耗完才发现慢——那不叫尽早。
+  local stall="${PROXY_FETCH_STALL_SECS:-4}"
+  local guard=(--max-time "$limit")
+  [ "$need" -gt 0 ] && guard+=(--speed-limit "$(( need * 3 / 4 ))" --speed-time "$stall")
+
+  _do_fetch() {  # $1=1 走代理
+    local pflag=()
+    if [ "$1" = "1" ]; then
+      case "$PURL" in
+        socks5://*) pflag=(--socks5-hostname "${PURL#socks5://}") ;;
+        *)          pflag=(-x "$PURL") ;;
+      esac
+    else
+      pflag=(--noproxy '*')
+    fi
+    curl -sSL "${pflag[@]}" -C - "${guard[@]}" -o "$out" "$url" 2>/dev/null
+  }
+
+  local size_before size_after
+  _size_of() { [ -f "$out" ] && wc -c < "$out" 2>/dev/null | tr -d ' ' || echo 0; }
+
+  # ---- 第一段：直连 ----
+  c_dim "下载 ${label}${total:+（$(_fmt_bytes "$total")）}，直连，预算 ${limit}s" >&2
+  size_before=$(_size_of)
+  if _do_fetch 0 && ! _incomplete "$url" "$out" "$total"; then
+    _fetch_report "$host" "direct" "$t0" "$out"
+    return 0
+  fi
+
+  # 判断失败原因，换代理前说清楚
+  size_after=$(_size_of)
+  local reason
+  if [ "$size_after" -gt "$size_before" ]; then
+    reason="直连太慢（${limit}s 只下了 $(_fmt_bytes "$size_after")）"
+  else
+    reason="直连中断"
+  fi
+
+  if [ "${PROXY_FETCH_NO_PROXY:-0}" = "1" ]; then
+    c_red "$reason，且已禁用代理" >&2
+    return 1
+  fi
+
+  local r type port latency _c _s
+  if ! r=$(probe); then
+    c_red "$reason，且未发现可用代理" >&2
+    return 1
+  fi
+  read -r type port latency _c _s <<< "$r"
+  PURL=$(url_of "$type" "$port")
+
+  c_yellow "$reason → 换代理续传" >&2
+  # 代理这一程不再套直连的速度期望——它是补救路径，不该因为同一个门槛被二次打断。
+  # 只留一个宽松的总时长上限（预算的 6 倍），防止彻底卡死。
+  guard=(--max-time $(( budget * 6 )))
+  if _do_fetch 1 && ! _incomplete "$url" "$out" "$total"; then
+    _fetch_report "$host" "proxy" "$t0" "$out"
+    return 0
+  fi
+
+  # 代理续传也没成。可能是服务端不支持 Range，导致 -C - 拼出坏文件：覆盖重下一次
+  if [ "$(_size_of)" -gt 0 ]; then
+    c_dim "续传未完成，重下一次（覆盖）" >&2
+    rm -f "$out"
+    local pflag=()
+    case "$PURL" in
+      socks5://*) pflag=(--socks5-hostname "${PURL#socks5://}") ;;
+      *)          pflag=(-x "$PURL") ;;
+    esac
+    if curl -sSL "${pflag[@]}" --max-time $(( budget * 6 )) -o "$out" "$url" 2>/dev/null \
+       && ! _incomplete "$url" "$out" "$total"; then
+      _fetch_report "$host" "proxy" "$t0" "$out"
+      return 0
+    fi
+  fi
+
+  c_red "直连和代理都没下完。可尝试：curl -v '$url'" >&2
+  return 1
+}
+
+# 取远端文件大小，只发极小的探测请求，不下载内容。
+# 两道兜底：
+#   ① HEAD 里的 Content-Length —— 但很多 CDN（如 Cloudflare）HEAD 不返回它
+#   ② 取 1 个字节，从 Content-Range: bytes 0-0/总长 里读总长
+# 都拿不到就返回 0，调用方退化为「只用时间上限」。
+_remote_size() {
+  local url="$1" len cr
+  len=$(curl -sIL --max-time 10 "$url" 2>/dev/null | tr -d '\r' | \
+        sed -n 's/^[Cc]ontent-[Ll]ength: *\([0-9][0-9]*\).*/\1/p' | tail -1)
+  case "$len" in ''|*[!0-9]*) len=0 ;; esac
+  if [ "$len" -eq 0 ]; then
+    cr=$(curl -sL --max-time 10 -r 0-0 -o /dev/null -D - "$url" 2>/dev/null | tr -d '\r' | \
+         sed -n 's|^[Cc]ontent-[Rr]ange: *bytes [0-9]*-[0-9]*/\([0-9][0-9]*\).*|\1|p' | tail -1)
+    case "$cr" in ''|*[!0-9]*) cr=0 ;; esac
+    len="$cr"
+  fi
+  echo "$len"
+}
+
+# 校验是否下全：有 Content-Length 就比字节数，没有则只判文件非空
+_incomplete() {
+  local url="$1" out="$2" total="$3"
+  local size; size=$([ -f "$out" ] && wc -c < "$out" 2>/dev/null | tr -d ' ' || echo 0)
+  [ "$size" -eq 0 ] && return 0
+  [ "$total" -gt 0 ] && [ "$size" -ne "$total" ] && return 0
+  return 1
+}
+
+# 统一的收尾报告
+_fetch_report() {
+  local host="$1" via="$2" t0="$3" out="$4"
+  local dur size avg
+  dur=$(( $(date +%s) - t0 )); [ "$dur" -eq 0 ] && dur=1
+  size=$([ -f "$out" ] && wc -c < "$out" 2>/dev/null | tr -d ' ' || echo 0)
+  avg=$(( size / dur ))
+  echo "FETCH=ok VIA=$via HOST=$host SIZE=$(_fmt_bytes "$size") TIME=${dur}s AVG=$(_fmt_speed "$avg") FILE=$out"
+  if [ "$via" = "proxy" ]; then
+    c_green "经代理完成：$(_fmt_bytes "$size") / ${dur}s（$(_fmt_speed "$avg")）" >&2
+  else
+    c_green "直连完成：$(_fmt_bytes "$size") / ${dur}s（$(_fmt_speed "$avg")）" >&2
+  fi
+}
+
 
 # ---------- status：给 agent 的感知入口 ----------
 cmd_status() {
@@ -432,11 +775,27 @@ case "${1:-status}" in
   wrap)    shift; cmd_wrap "$@" ;;
   run)     shift; cmd_run "$@" ;;
   check)   cmd_check ;;
+  race)    shift; cmd_race "$@" ;;
+  fetch)   shift; cmd_fetch "$@" ;;
   cache)
     case "${2:-show}" in
       show)  [ -r "$CACHE_FILE" ] && cat "$CACHE_FILE" || echo "(无缓存)" ;;
       clear) cache_clear; c_green "缓存已清空" ;;
       *) echo "用法: $0 cache [show|clear]" ;;
     esac ;;
-  *) echo "用法: $0 {status|url|env [shell|ps]|client|wrap <工具> [参数...]|run <命令...>|check|cache [show|clear]}"; exit 1 ;;
+  *) cat <<EOF
+用法: $0 <子命令> [参数]
+
+  status              显示探测结果（机器可读）
+  url                 只输出代理地址
+  env [shell|ps]      输出可直接应用的环境变量
+  client              显示代理客户端名称
+  wrap <工具> [参数]   用该工具的原生语法带上代理
+  run <命令...>       带代理执行任意命令
+  fetch <URL> [文件]  下载，慢了自动换代理续传（推荐用于大文件）
+  race <URL>          两条路各测一小段，给出该走哪条的建议
+  check               各站点走代理/直连的连通性对比
+  cache [show|clear]  查看或清空探测缓存
+EOF
+     exit 1 ;;
 esac

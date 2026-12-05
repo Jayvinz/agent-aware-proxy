@@ -2,10 +2,10 @@
 name: agent-aware-proxy
 display_name: 代理自动感知
 display_name_en: Agent-Aware Proxy
-description: "当下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页或调 API 失败时使用。自动探测本机代理客户端（Clash/V2Ray/sing-box/Shadowsocks/Surge 等 13 种）的 HTTP 或 SOCKS5 端口，按各工具原生语法把代理显式拼到命令行，绝不写全局配置；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、HuggingFace、Go/Rust/Maven/Gradle 与 Playwright 下载。触发词：代理、加速、走代理、网络慢、外网访问慢、clash、v2ray、socks、请求失败、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Failed to fetch/Could not resolve host 等网络报错。端口与类型全自动探测，无需询问。仅检测本机已运行的代理服务并注入参数，不提供节点、不修改系统设置。不适用于：docker pull（需改 daemon）、ssh/scp/rsync（TCP 直连）。"
+description: "当下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页或调 API 失败时使用。自动探测本机代理客户端（Clash/V2Ray/sing-box/Shadowsocks/Surge 等 13 种）的 HTTP 或 SOCKS5 端口，按各工具原生语法把代理显式拼到命令行，绝不写全局配置；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、HuggingFace、Go/Rust/Maven/Gradle 与 Playwright 下载。大文件用 fetch 子命令：先直连开工，慢了自动中止并换代理断点续传，不预先测速、不误判。触发词：代理、加速、走代理、网络慢、外网访问慢、clash、v2ray、socks、请求失败、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Failed to fetch/Could not resolve host 等网络报错。端口与类型全自动探测，无需询问。仅检测本机已运行的代理服务并注入参数，不提供节点、不修改系统设置。不适用于：docker pull（需改 daemon）、ssh/scp/rsync（TCP 直连）。"
 description_zh: 自动探测本机任一常见代理客户端及其 HTTP/SOCKS5 端口，按各工具原生语法把代理显式拼进命令行；只注入不落盘，代理关闭时自动回落直连。
 description_en: Auto-detect any common local proxy client (Clash, V2Ray, sing-box, Shadowsocks, Surge, and more) plus its HTTP or SOCKS5 port, then pass the proxy explicitly on the command line. Inject-only, never writes global config.
-version: 1.6.5
+version: 1.7.0
 author: "Jayvinz"
 license: MIT
 tags:
@@ -140,6 +140,57 @@ bash "$SKILL/scripts/proxy.sh" run npm install
 ```
 
 代理不可用时会自动降级为直连，不会让命令失败。
+
+## 下载大文件：用 fetch，它会自己换路
+
+**不要先测速再决定走不走代理。** 直接下真东西，慢了它自己换：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" fetch <URL> [输出文件]
+```
+
+它的行为是这样一条时间线：
+
+1. 先直连开工。**快的时候和普通下载毫无区别，零额外开销**，不会为了判断白白等几秒。
+2. 同时按文件大小算时间预算（默认 20 秒内该下完）。连续 4 秒达不到所需速度，
+   就判定"这条路过不去"，**立刻中止**，而不是硬等到预算耗尽。
+3. 换成代理，用 `-C -` **从断点续传**——已经下的字节不重下。
+4. 结束输出 `FETCH=ok VIA=proxy|direct`，并校验字节数与远端大小一致。
+
+真实数字（128.7MB 的 Gradle 发行包，SHA-256 与官方一致）：
+
+| 走法 | 结果 |
+|---|---|
+| 纯直连（不加任何东西） | 卡在 ~40KB/s，几分钟下不完 |
+| 纯代理 | 约 30 秒 |
+| `fetch` | 6 秒发现直连太慢 → 换代理 → **共 14 秒** |
+
+为什么不用「先 ping 一下」或「先下 1KB 试试」：小请求通不代表大文件能下。
+下面的对比是实测的——HEAD 请求 0.98 秒正常返回 200，但真正下载 5 秒只拿到 0.9MB：
+
+| 方式 | 5 秒拿到 |
+|---|---|
+| 直连 | 0.9 MB |
+| 走代理 | 84 MB |
+
+同理**不要用域名/IP 归属地判断**。实测一个境外域名解析到国内 IP 却完全连不通，
+反过来国内镜像也可能比代理快。判据只能是"真实下载时哪条路更快"。
+
+可调参数：`PROXY_FETCH_MAX_SECS`（预算秒数）、`PROXY_FETCH_MIN_SPEED`
+（小文件兜底速度）、`PROXY_FETCH_STALL_SECS`（连续多久算慢）、
+`PROXY_FETCH_NO_PROXY=1`（只直连不换路）。
+
+## 下载过程不归你管时：用 race
+
+`./gradlew`、`npm install`、`pip install` 这些会自己下载，脚本插不进手，
+只能事前给个建议。这时用 `race`，它让两条路各下一小段真实数据，谁快用谁：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" race <URL>
+# RACE=proxy HOST=services.gradle.org DIRECT=12KB/s VIA=4.3MB/s
+```
+
+代价是要花几秒测速。**能接管下载就用 `fetch`，不要用 `race`。**
 
 ## 普通文件下载与网页访问
 

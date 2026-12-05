@@ -5,7 +5,7 @@
 **Finds whatever proxy you're running locally, then passes it explicitly on every command.**
 
 13 clients incl. Clash Verge, Mihomo, V2RayN, sing-box, Shadowsocks, Surge ·
-HTTP and SOCKS5 · 8 subcommands · 20+ tools incl. pip, npm, git, Gradle, Maven, curl
+HTTP and SOCKS5 · 10 subcommands · 20+ tools incl. pip, npm, git, Gradle, Maven, curl
 
 > **The one promise: inject only, never persist.**
 > It never touches `~/.gitconfig`, `~/.npmrc`, `pip.ini`, `~/.cargo/config.toml`, or your shell
@@ -121,10 +121,58 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy
 | `env [shell\|ps]` | `export ...` statements | `eval` once, reuse across the whole shell session |
 | `wrap <tool> ...` | Paste-ready command | You want to see or copy the actual command |
 | `run <cmd> ...` | Executes directly | You don't care about syntax, you just want it to run |
+| `fetch <URL> [file]` | Download result | **Big downloads — switches to the proxy when slow** |
+| `race <URL>` | Which path to take | The download is driven by another program (e.g. `./gradlew`) |
 | `check` | Proxy vs direct latency table | Prove the proxy is actually faster |
 | `cache [show\|clear]` | Cache contents / clear | Debug "why does it say there's no proxy" |
 
 Running with no arguments is equivalent to `status`.
+
+### Big downloads: `fetch` switches lanes on its own
+
+This is the most useful part of the whole project. **Don't benchmark first and then decide** —
+just start downloading; it will switch by itself if the path is slow:
+
+```bash
+bash "$SKILL/scripts/proxy.sh" fetch https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+```
+
+Real timeline (128.7 MB, SHA-256 matches the official checksum):
+
+| Path | Result |
+|---|---|
+| Direct only | Stalls around 40 KB/s, never finishes |
+| Proxy only | About 30 seconds |
+| `fetch` | Detects the stall at 6 s → resumes over the proxy → **14 s total** |
+
+When things are already fast it behaves exactly like a plain download: no warm-up,
+no pre-race, no extra wait. You only pay those few seconds when the path is actually slow.
+
+### Why not "ping it first" or "fetch 1 KB to test"
+
+Because **a small request succeeding says nothing about a large file**. Same URL, measured:
+
+| Probe | Conclusion |
+|---|---|
+| HEAD request | Returns 200 in 0.98 s — looks perfectly fine |
+| Actual download, 5 s | Only 0.9 MB came through |
+
+Domain/IP geolocation is just as unreliable: one tested overseas domain resolved to a
+domestic IP yet was completely unreachable, and domestic mirrors can be slower than the
+proxy. The only valid criterion is "which path is actually faster when downloading for real".
+
+### When the download isn't yours to drive: `race`
+
+`./gradlew`, `npm install`, `pip install` download on their own — the script can't take over,
+so the best it can do is advise up front. `race` pulls a small slice of real data over each
+path and picks the faster one:
+
+```bash
+bash "$SKILL/scripts/proxy.sh" race https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+# RACE=proxy HOST=services.gradle.org DIRECT=12KB/s VIA=4.3MB/s
+```
+
+It costs a few seconds of benchmarking, so **prefer `fetch` whenever you can take over the download**.
 
 ### Common tasks
 

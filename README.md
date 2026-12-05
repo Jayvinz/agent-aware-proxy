@@ -5,7 +5,7 @@
 **自动找出你本机正在跑的代理，把代理参数显式拼进每一条命令。**
 
 支持 Clash Verge、Mihomo、V2RayN、sing-box、Shadowsocks、Surge 等 13 种客户端 ·
-HTTP 与 SOCKS5 双协议 · 8 个子命令 · 支持 pip / npm / git / Gradle / Maven / curl 等 20+ 种工具
+HTTP 与 SOCKS5 双协议 · 10 个子命令 · 支持 pip / npm / git / Gradle / Maven / curl 等 20+ 种工具
 
 > **核心承诺：只注入，不落盘。**
 > 绝不写 `~/.gitconfig`、`~/.npmrc`、`pip.ini`、`~/.cargo/config.toml` 或 shell profile。
@@ -114,10 +114,54 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy
 | `env [shell\|ps]` | `export ...` 语句 | `eval` 后整个 shell 会话复用，免重复探测 |
 | `wrap <工具> ...` | 可粘贴的完整命令 | 需要看到或复制实际命令 |
 | `run <命令> ...` | 直接执行 | 不关心语法，只要它跑起来 |
+| `fetch <URL> [文件]` | 下载结果 | **下大文件，慢了自动换代理** |
+| `race <URL>` | 该走哪条路的建议 | 下载由别的程序管（如 `./gradlew`） |
 | `check` | 代理 vs 直连耗时表 | 证明代理确实更快 |
 | `cache [show\|clear]` | 缓存内容 / 清空 | 排查"为什么它说没代理" |
 
 不带参数执行等价于 `status`。
+
+### 下大文件：`fetch` 会自己换路
+
+这是整个项目里最实用的一条。**不用先测速再决定**，直接下，慢了它自己切：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" fetch https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+```
+
+实际时间线（128.7MB，SHA-256 与官方一致）：
+
+| 走法 | 结果 |
+|---|---|
+| 纯直连 | 卡在 ~40KB/s，几分钟下不完 |
+| 纯代理 | 约 30 秒 |
+| `fetch` | 6 秒发现直连太慢 → 换代理续传 → **共 14 秒** |
+
+快的时候它和普通下载完全没有区别：不预赛、不预热、不额外等待。只有真的慢了才多花那几秒。
+
+### 为什么不做"先 ping 一下"或"先下 1KB 试试"
+
+因为**小请求通不代表大文件能下**。实测同一个 URL：
+
+| 探测方式 | 结论 |
+|---|---|
+| HEAD 请求 | 0.98 秒返回 200，看起来完全正常 |
+| 真下载 5 秒 | 只拿到 0.9MB |
+
+用域名/IP 归属地判断同样不可靠：实测有境外域名解析到国内 IP 却完全连不通，
+也有国内镜像比走代理还快。唯一的判据只能是「真实下载时哪条路更快」。
+
+### 下载过程不归你管时：`race`
+
+`./gradlew`、`npm install`、`pip install` 这些自己会去下载，脚本插不进手，
+只能事前给建议。`race` 让两条路各下一小段真实数据，谁快用谁：
+
+```bash
+bash "$SKILL/scripts/proxy.sh" race https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+# RACE=proxy HOST=services.gradle.org DIRECT=12KB/s VIA=4.3MB/s
+```
+
+代价是要花几秒测速，所以**能接管下载就用 `fetch`**。
 
 ### 典型场景
 
