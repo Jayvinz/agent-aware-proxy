@@ -74,37 +74,12 @@ that is? Ask it: "which directory do you load skills from?"
 
 ### WorkBuddy GUI install (recommended, no terminal)
 
-If you're on the WorkBuddy desktop app, skip the terminal entirely — four steps:
-
 <img src="assets/workbuddy-gui-install.png" alt="WorkBuddy skills panel: 专家·技能·连接器 in the left sidebar, the 技能 tab on top, searching for Agent-Aware Proxy and clicking the plus on the card">
 
-*Left sidebar 专家·技能·连接器 → 技能 tab → search → click ＋*
+Search for `Agent-Aware Proxy` and click the **＋** on its card. It's active immediately — say
+"this download is slow" or "pip install won't finish" in any conversation and the agent picks it up.
 
-**① Open the skills panel**
-
-Click **专家·技能·连接器** in the left sidebar, then switch to the **技能** tab at the top.
-
-**② Search**
-
-Type `Agent-Aware Proxy` into the search box at the top right; the list filters as you type.
-
-**③ Click the plus**
-
-Find the **Agent-Aware Proxy** card (by Jayvinz, teal node-cluster icon) and click the **＋** on its
-right edge. Installation is instant — nothing to wait for.
-
-**④ Confirm**
-
-The **＋** switches to an installed state. From then on, just say "this download is slow" or
-"pip install won't finish" in any conversation and the agent picks the skill up automatically.
-
-```
-Left sidebar "专家·技能·连接器" → "技能" tab → search Agent-Aware Proxy → click ＋
-```
-
-> The panel also shows a download count (3 at the time of writing). Listing data comes from
-> SkillHub, so a freshly published version may take a moment to appear — searching is faster than
-> browsing categories.
+> Listing data comes from SkillHub, so a freshly published version may take a moment to show up.
 
 ### Verify the install
 
