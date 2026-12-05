@@ -1,3 +1,5 @@
+<img src="assets/agent-aware-proxy-icon-512.png" width="96" alt="agent-aware-proxy icon">
+
 # agent-aware-proxy
 
 一个 AI Agent 技能：自动找出你本机正在跑的代理软件 —— Clash、Clash Verge、Mihomo、V2Ray、

@@ -1,3 +1,5 @@
+<img src="assets/agent-aware-proxy-icon-512.png" width="96" alt="agent-aware-proxy icon">
+
 # agent-aware-proxy
 
 An AI-agent skill that finds whatever local proxy you're running — Clash, Clash Verge, Mihomo,
