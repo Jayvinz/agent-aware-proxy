@@ -370,8 +370,8 @@ when you say something like:
 
 | Requirement | Why | If missing |
 |---|---|---|
-| **bash ≥ 4** | Uses `/dev/tcp`, `${var//x/y}` | Won't run (macOS ships bash 3.2; install a newer one) |
-| **curl ≥ 7.30** | Port probing sends real requests through it; `check` measures with it | Probing always fails, `status` always returns `no` |
+| **bash ≥ 4** | Uses `${var//x/y}` and other bash features | Won't run (macOS ships bash 3.2; install a newer one) |
+| **curl ≥ 7.30** | Port pre-check, outbound probing and `check` all go through it | Warns at startup, `status` always returns `no` |
 | GNU `date` | Measures probe latency (`date +%s%N`) | Runs, but `LATENCY` reports nonsense |
 
 On Windows, Git Bash and WSL both work. Native PowerShell can't run `.sh` — call it through bash.

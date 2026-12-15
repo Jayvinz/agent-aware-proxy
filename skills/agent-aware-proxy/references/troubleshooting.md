@@ -8,7 +8,25 @@
 PROXY_AVAILABLE=no
 ```
 
-**原因**：代理软件没启动，或端口不在候选列表。
+**原因**：按概率排，先排除前两条再怀疑第三条。
+
+1. 代理软件没启动，或端口不在候选列表。
+2. 环境里没有 `curl`：端口预检和出网探测全靠它，缺了会在启动时打印一行警告。
+3. **1.6.5 及更早**在 Git Bash / MSYS2 上会误报。那几版的端口预检用 `/dev/tcp`，
+   而这些 bash 编译时没开 net redirections，`/dev/tcp` 路径根本不存在，
+   于是所有候选端口在进入真实出网探测之前就被跳过，`status` 恒定返回 no——
+   但代理其实是好的。1.6.6 起预检改用 `curl`，升级即可。
+
+判定当前 bash 到底有没有 `/dev/tcp`：
+
+```bash
+(exec 3<>/dev/tcp/127.0.0.1/1) 2>&1
+# bash: connect: Connection refused                     → 有 net redirections，正常
+# bash: /dev/tcp/127.0.0.1/1: No such file or directory  → 没有，1.6.5 及更早必误报
+```
+
+**别用 `[ -e /dev/tcp ]` 判断**：即使 bash 支持 `/dev/tcp`，它也不是真实的文件系统入口，
+Linux 上同样返回 false，会把人骗到反方向。
 
 **处理**：
 

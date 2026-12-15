@@ -37,6 +37,16 @@ c_red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 c_yellow(){ printf '\033[33m%s\033[0m\n' "$1"; }
 c_dim()   { printf '\033[90m%s\033[0m\n' "$1"; }
 
+# ---------- 运行环境自检 ----------
+# curl 是本脚本唯一的硬依赖：端口预检和出网探测都靠它。缺了就当场说清楚，
+# 而不是让 status 静默地一律返回 no（那种失败最难诊断）。
+HAVE_CURL=0
+if command -v curl >/dev/null 2>&1; then
+  HAVE_CURL=1
+else
+  c_yellow "[proxy] 警告: 找不到 curl —— 端口预检与出网探测都无法进行，status 会一律返回 no" >&2
+fi
+
 # ---------- 识别代理客户端 ----------
 detect_client() {
   local out=""
@@ -66,7 +76,28 @@ detect_client() {
 }
 
 # ---------- 端口可用性 ----------
-tcp_open() { (echo > "/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
+# 为什么不用 /dev/tcp：MSYS / Git Bash 以及部分精简编译的 bash 没开 net redirections，
+# /dev/tcp 这个路径根本不存在。用它做预检会让所有候选端口在进入真实出网探测之前就被
+# continue 掉，于是 status 恒返回 no —— 而代理其实好得很（issue #1）。
+#
+# 这类环境里 `[ -e /dev/tcp ]` / `[ -d /dev/tcp ]` 都是 false，靠它判断同样不可靠：
+# 即便 bash 支持 /dev/tcp，它也不是真实文件系统入口，Linux 上照样返回 false。
+#
+# 所以改用 curl 探端口——它本来就是硬依赖，退出码还能区分"连不上"和"连上了但没说人话"。
+#   --noproxy '*'      环境里若已有 HTTP_PROXY / ALL_PROXY，curl 会把这个请求交给那个代理，
+#                      于是每个端口都"连得上"，预检恒通过、缓存永不失效。必须强制直连。
+#   --connect-timeout  只关心 TCP 能否建立，不等响应体
+#   --max-time         兜住"连上了但一直不回话"的服务
+# 只有退出码 7（failed to connect）才判为无人监听。52 empty reply / 56 recv failure /
+# 35 TLS 握手失败都说明连接已经建立——SOCKS5 端口收到 HTTP 请求正是这种反应。
+tcp_open() {
+  [ "$HAVE_CURL" = "1" ] || return 0     # 无 curl 时跳过预检（启动时已警告），交给真实探测
+  local rc=0
+  curl -s -o /dev/null --noproxy '*' --connect-timeout 1 --max-time 2 \
+       "http://127.0.0.1:${1}/" 2>/dev/null || rc=$?
+  [ "$rc" -eq 7 ] && return 1
+  return 0
+}
 
 # 判定"出网成功"的状态码。000 是 curl 的连接失败/超时，其余 3xx/4xx 都算通
 # （403/404 说明代理链路已建立，只是目标站点拒绝——这恰恰证明代理可用）。
