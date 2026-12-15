@@ -37,8 +37,9 @@ client and fails for everyone else.
 ```
 
 Step ② is what matters. An open port proves nothing — it has to actually **reach the internet**.
-So an open port that isn't a proxy never gets picked, and a dead node gets caught instead of silently
-ruining your download.
+A 4xx answer is treated as "suspicious" and confirmed with a CONNECT probe (real proxies support
+CONNECT; a local dev server or Jupyter only answers "method not supported"), so an open port that
+isn't a proxy never gets picked, and a dead node gets caught instead of silently ruining your download.
 
 Results are cached for 5 minutes (see [Detection and caching](#detection-and-caching)), so it won't
 re-probe within a session.

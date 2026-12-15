@@ -87,7 +87,8 @@ detect_client() {
 #   --noproxy '*'      环境里若已有 HTTP_PROXY / ALL_PROXY，curl 会把这个请求交给那个代理，
 #                      于是每个端口都"连得上"，预检恒通过、缓存永不失效。必须强制直连。
 #   --connect-timeout  只关心 TCP 能否建立，不等响应体
-#   --max-time         兜住"连上了但一直不回话"的服务
+#   --max-time         兜住"连上了但一直不回话"的服务。回环端口正常都是毫秒级，
+#                      1 秒绰绰有余；真超时了也只是 exit 28，照样判"开着"，不会漏
 # 只有退出码 7（failed to connect）才判为无人监听。52 empty reply / 56 recv failure /
 # 35 TLS 握手失败都说明连接已经建立——SOCKS5 端口收到 HTTP 请求正是这种反应。
 tcp_open() {
@@ -95,22 +96,48 @@ tcp_open() {
   # 干脆失败。这样缓存里的旧结果也不会在没有验证能力时被当成有效值读出来。
   [ "$HAVE_CURL" = "1" ] || return 1
   local rc=0
-  curl -s -o /dev/null --noproxy '*' --connect-timeout 1 --max-time 2 \
+  curl -s -o /dev/null --noproxy '*' --connect-timeout 1 --max-time 1 \
        "http://127.0.0.1:${1}/" 2>/dev/null || rc=$?
   [ "$rc" -eq 7 ] && return 1
   return 0
 }
 
-# 判定"出网成功"的状态码。000 是 curl 的连接失败/超时，其余 3xx/4xx 都算通
-# （403/404 说明代理链路已建立，只是目标站点拒绝——这恰恰证明代理可用）。
-_probe_ok() { case "$1" in 200|204|301|302|307|308|403|404|405) return 0 ;; esac; return 1; }
+# 判定"出网成功"的状态码。三态，因为 4xx 本身是有歧义的：
+#   0 = 是真代理（拿到了目标站点的真实响应）
+#   1 = 不是代理（000 是 curl 连不上，其余是没法解释的响应）
+#   2 = 可疑：4xx 既可能是"代理通了、只是节点把目标站点拒了"，
+#       也可能是"这端口压根不是代理，只是本机某个 HTTP 服务对代理式请求回了 404"
+#       （Jupyter 的 8888、各种 dev server 的 8080 都在候选端口表里）。
+# 可疑的交给 _probe_connect 定夺，不要在这里直接采信。
+_probe_ok() {
+  case "$1" in
+    200|204|301|302|307|308) return 0 ;;
+    403|404|405)             return 2 ;;
+  esac
+  return 1
+}
+
+# 用 CONNECT 给 4xx 消歧：真代理会认真回应 CONNECT（200 隧道建成 / 407 要认证 /
+# 502、503、504 上游失败），而本地普通 HTTP 服务只会回"不支持这个方法"——
+# python 是 501，nginx 是 400。%{http_connect} 正好是 CONNECT 请求的响应码，
+# 000 表示压根没拿到 CONNECT 响应。
+# 注意 501 必须判"不是代理"：它字面意思就是"不支持这个方法"，是普通服务的招牌反应；
+# 只有 502/503/504 才是"代理想做但上游不通"。这个区别不写死就会把 dev server 放过去。
+# 只有出现 4xx 才会走到这里，正常代理不多花一次请求。
+_probe_connect() {
+  local port="$1" hc
+  hc=$(curl -s -o /dev/null -w '%{http_connect}' --max-time "$PROBE_TIMEOUT" \
+       -x "http://127.0.0.1:${port}" "https://$(_host_of "$PROBE_PRIMARY")/" 2>/dev/null)
+  case "$hc" in 2??|407|502|503|504) return 0 ;; esac
+  return 1
+}
 
 # 用给定代理形态验证能否出网。
 # 先用单个主靶（快，通常 <1s）；失败再用备用靶逐个试。
 # 为什么要备用靶：某些节点规则会把特定域名 REJECT，只打一个目标会把
 # "规则拦截"误判成"代理不可用"，进而漏报整个代理。
 _probe_via() {
-  local kind="$1" port="$2" u code
+  local kind="$1" port="$2" u code rc ambiguous=0
   local curlproxy
   if [ "$kind" = "socks5" ]; then
     curlproxy=(--socks5-hostname "127.0.0.1:${port}")
@@ -118,15 +145,19 @@ _probe_via() {
     curlproxy=(-x "http://127.0.0.1:${port}")
   fi
 
-  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time "$PROBE_TIMEOUT" \
-         "${curlproxy[@]}" "$PROBE_PRIMARY" 2>/dev/null)
-  _probe_ok "$code" && return 0
-
-  for u in $PROBE_FALLBACK; do
+  for u in "$PROBE_PRIMARY" $PROBE_FALLBACK; do
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time "$PROBE_TIMEOUT" \
            "${curlproxy[@]}" "$u" 2>/dev/null)
-    _probe_ok "$code" && return 0
+    _probe_ok "$code"; rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    [ "$rc" -eq 2 ] && ambiguous=1
   done
+
+  # 一圈下来只见过 4xx：可能是真代理（节点把这些靶子都拒了），也可能根本不是代理。
+  # SOCKS5 不存在这种歧义——非 SOCKS 服务连握手都过不去。
+  if [ "$ambiguous" = "1" ] && [ "$kind" = "http" ]; then
+    _probe_connect "$port" && return 0
+  fi
   return 1
 }
 

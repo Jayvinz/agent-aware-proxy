@@ -76,6 +76,15 @@ PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890
 
 不可用时输出 `PROXY_AVAILABLE=no`，退出码 1。**先看这一行再决定要不要注入。**
 
+两种 `no` 要分开处理：
+
+| 首行 | 含义 | 该怎么办 |
+|---|---|---|
+| `PROXY_AVAILABLE=no` | 代理没启动，或端口不在候选列表 | 让用户开客户端；或 `PROXY_HTTP_PORTS=...` 指定端口 |
+| `PROXY_AVAILABLE=no REASON=no-curl` | 环境里没有 `curl`，探测根本没法进行 | **不是代理的问题**，装 curl，别去查网络 |
+
+遇到 `REASON=no-curl` 就不要再重试、也不要改端口去试，装完 `curl` 再跑一次即可。
+
 探测顺序是 HTTP 优先、SOCKS5 兜底：
 
 | 类型 | 候选端口（按优先级） |
@@ -83,7 +92,9 @@ PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890
 | HTTP | 7890, 7897, 7891, 10809, 1081, 2080, 8888, 8118, 6152, 12334, 20171, 8080, 1080 |
 | SOCKS5 | 7891, 10808, 1080, 7898, 6153, 2081, 12335, 7897, 7890 |
 
-每个端口都要通过**真实出网请求**才被采纳，所以"端口开着但不是代理"不会被误判。
+每个端口都要通过**真实出网请求**才被采纳，所以"端口开着但不是代理"不会被误判：
+探测拿到 4xx 时不算数，还会再用 CONNECT 确认一次——真代理支持 CONNECT，本机那些
+dev server / Jupyter（8080、8888 都在候选表里）只会回"不支持这个方法"。
 HTTP 探测失败会重试一次，避免偶发超时把 mixed 端口误判成 SOCKS。
 
 自定义端口：`PROXY_HTTP_PORTS=7890 $0 status`，SOCKS5 对应 `PROXY_SOCKS_PORTS`。
