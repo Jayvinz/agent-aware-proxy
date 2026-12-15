@@ -349,7 +349,7 @@ Gradle 通过 JVM 系统属性读代理，所以 `-D` 能生效。但**用 `./gr
 | 依赖 | 为什么需要 | 缺失时 |
 |---|---|---|
 | **bash ≥ 4** | 依赖 `${var//x/y}` 等 bash 特性 | 无法运行（macOS 自带 bash 3.2 需自装新版） |
-| **curl ≥ 7.30** | 端口预检、出网探测、`check` 测速全靠它 | 启动即告警，`status` 永远返回 `no` |
+| **curl ≥ 7.30** | 端口预检、出网探测、`check` 测速全靠它 | 启动即告警，`status` 返回 `no REASON=no-curl` |
 | GNU `date` | 计算探测耗时（`date +%s%N`） | 可运行，`LATENCY` 显示异常值 |
 
 Windows 上用 Git Bash 或 WSL 均可；PowerShell 原生不支持 `.sh`，需经由 bash 调用。

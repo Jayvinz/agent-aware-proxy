@@ -8,10 +8,16 @@
 PROXY_AVAILABLE=no
 ```
 
+开头那一行如果带着 `REASON=no-curl`，直接看第 2 条，其余部分不用往下读。
+
 **原因**：按概率排，先排除前两条再怀疑第三条。
 
 1. 代理软件没启动，或端口不在候选列表。
-2. 环境里没有 `curl`：端口预检和出网探测全靠它，缺了会在启动时打印一行警告。
+2. 环境里没有 `curl`：端口预检和出网探测都靠它，脚本启动时会打一行警告，
+   `status` 输出 `PROXY_AVAILABLE=no REASON=no-curl`（**不是**代理的问题，重启客户端、
+   查 netstat 都是白费）。装一个即可：`apt install curl` / `dnf install curl` /
+   `brew install curl` / `winget install --id curl.curl`。
+   Windows 10 1803+、macOS、主流 Linux 发行版都自带。
 3. **1.6.5 及更早**在 Git Bash / MSYS2 上会误报。那几版的端口预检用 `/dev/tcp`，
    而这些 bash 编译时没开 net redirections，`/dev/tcp` 路径根本不存在，
    于是所有候选端口在进入真实出网探测之前就被跳过，`status` 恒定返回 no——

@@ -44,7 +44,7 @@ HAVE_CURL=0
 if command -v curl >/dev/null 2>&1; then
   HAVE_CURL=1
 else
-  c_yellow "[proxy] 警告: 找不到 curl —— 端口预检与出网探测都无法进行，status 会一律返回 no" >&2
+  c_yellow "[proxy] 警告: 找不到 curl —— 端口预检与出网探测都靠它，只能按「无可用代理」处理" >&2
 fi
 
 # ---------- 识别代理客户端 ----------
@@ -91,7 +91,9 @@ detect_client() {
 # 只有退出码 7（failed to connect）才判为无人监听。52 empty reply / 56 recv failure /
 # 35 TLS 握手失败都说明连接已经建立——SOCKS5 端口收到 HTTP 请求正是这种反应。
 tcp_open() {
-  [ "$HAVE_CURL" = "1" ] || return 0     # 无 curl 时跳过预检（启动时已警告），交给真实探测
+  # 没有 curl 就一律判"没人监听"：不是自以为端口开着把活干下去，而是让整条探测链
+  # 干脆失败。这样缓存里的旧结果也不会在没有验证能力时被当成有效值读出来。
+  [ "$HAVE_CURL" = "1" ] || return 1
   local rc=0
   curl -s -o /dev/null --noproxy '*' --connect-timeout 1 --max-time 2 \
        "http://127.0.0.1:${1}/" 2>/dev/null || rc=$?
@@ -568,6 +570,18 @@ _fetch_report() {
 cmd_status() {
   local r type port latency client url src
   if ! r=$(probe); then
+    # 缺 curl 和"代理没开"是两回事，必须能分辨：前者换网络、重启客户端都没用。
+    # 给出 REASON 让调用方（尤其是 agent）不必去猜，也不至于误导人去看 netstat。
+    if [ "$HAVE_CURL" = "0" ]; then
+      echo "PROXY_AVAILABLE=no REASON=no-curl"
+      c_yellow "缺少 curl：端口预检与出网探测都靠它，问题不在代理本身" >&2
+      c_dim "Windows 10 1803+ / macOS / 主流 Linux 通常已自带 curl，装好后重试：" >&2
+      c_dim "  Debian/Ubuntu: sudo apt install curl" >&2
+      c_dim "  CentOS/Fedora: sudo dnf install curl" >&2
+      c_dim "  macOS(Homebrew): brew install curl" >&2
+      c_dim "  Windows: winget install --id curl.curl" >&2
+      return 1
+    fi
     echo "PROXY_AVAILABLE=no"
     c_dim "未发现可用代理。已尝试 HTTP: $HTTP_PORTS" >&2
     c_dim "以及 SOCKS5: $SOCKS_PORTS" >&2
