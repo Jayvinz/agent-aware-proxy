@@ -80,7 +80,7 @@ Copy-Item -Recurse agent-aware-proxy\skills\agent-aware-proxy <你的技能目�
 
 ```bash
 SKILL=~/.workbuddy/skills/agent-aware-proxy   # 换成你的实际安装路径
-bash "$SKILL/scripts/proxy.sh" status
+env bash "$SKILL/scripts/proxy.sh" status
 ```
 
 期望输出：
@@ -88,6 +88,10 @@ bash "$SKILL/scripts/proxy.sh" status
 ```
 PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890 CLIENT=Clash_Verge LATENCY=371ms SOURCE=live
 ```
+
+> 示例统一写 `env bash` 而不是裸 `bash`：有的宿主（如 omp）的 Shell Visualization 会把
+> `bash <脚本文件>` 当成被跟踪的子脚本，把整份脚本展开成几百行伪代码刷屏。`env bash` 走的是
+> 普通子进程，只显示一行命令，功能和退出码不变。直接执行 `"$SKILL/scripts/proxy.sh"` 也行。
 
 | 字段 | 含义 |
 |---|---|
@@ -127,7 +131,7 @@ SKILL=~/.workbuddy/skills/agent-aware-proxy
 这是整个项目里最实用的一条。**不用先测速再决定**，直接下，慢了它自己切：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" fetch https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+env bash "$SKILL/scripts/proxy.sh" fetch https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
 ```
 
 实际时间线（128.7MB，SHA-256 与官方一致）：
@@ -158,7 +162,7 @@ bash "$SKILL/scripts/proxy.sh" fetch https://services.gradle.org/distributions/g
 只能事前给建议。`race` 让两条路各下一小段真实数据，谁快用谁：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" race https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+env bash "$SKILL/scripts/proxy.sh" race https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
 # RACE=proxy HOST=services.gradle.org DIRECT=12KB/s VIA=4.3MB/s
 ```
 
@@ -169,23 +173,23 @@ bash "$SKILL/scripts/proxy.sh" race https://services.gradle.org/distributions/gr
 **装依赖**——用 `run` 最省事，它自动套对该工具的语法：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" run pip install -r requirements.txt
-bash "$SKILL/scripts/proxy.sh" run npm install
-bash "$SKILL/scripts/proxy.sh" run git clone https://github.com/x/y.git
+env bash "$SKILL/scripts/proxy.sh" run pip install -r requirements.txt
+env bash "$SKILL/scripts/proxy.sh" run npm install
+env bash "$SKILL/scripts/proxy.sh" run git clone https://github.com/x/y.git
 ```
 
 **下文件 / 抓网页 / 调 API**——同样是 `run`，不只是"装依赖"：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
-bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
-bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
+env bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
+env bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
+env bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
 ```
 
 **一整个会话都走代理**——导出环境变量，后续命令免探测：
 
 ```bash
-eval "$(bash "$SKILL/scripts/proxy.sh" env)"     # PowerShell 用 env ps
+eval "$(env bash "$SKILL/scripts/proxy.sh" env)"     # PowerShell 用 env ps
 npm install && pip install -r req.txt && cargo build
 ```
 
@@ -194,7 +198,7 @@ npm install && pip install -r req.txt && cargo build
 **只看命令不执行**——`wrap` 输出可直接粘贴：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" wrap gradle assembleDebug
+env bash "$SKILL/scripts/proxy.sh" wrap gradle assembleDebug
 # → gradle -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=7890 ... assembleDebug
 ```
 
@@ -204,7 +208,7 @@ bash "$SKILL/scripts/proxy.sh" wrap gradle assembleDebug
 [Gradle 的硬限制](#gradle-的一个硬限制)：
 
 ```bash
-eval "$(bash "$SKILL/scripts/proxy.sh" env)"
+eval "$(env bash "$SKILL/scripts/proxy.sh" env)"
 ./gradlew assembleDebug
 ```
 

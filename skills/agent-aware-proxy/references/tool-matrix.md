@@ -103,7 +103,7 @@ Gradle 跑在 JVM 上，读的是 JVM 系统属性，不是 `--proxy` 这类参�
 **唯一办法是环境变量**，它作用于脚本自身发起的那次下载：
 
 ```bash
-eval "$(bash "$SKILL/scripts/proxy.sh" env)"
+eval "$(env bash "$SKILL/scripts/proxy.sh" env)"
 ./gradlew assembleDebug
 ```
 

@@ -86,7 +86,7 @@ Search for `Agent-Aware Proxy` and click the **＋** on its card. It's active im
 
 ```bash
 SKILL=~/.workbuddy/skills/agent-aware-proxy   # replace with your actual install path
-bash "$SKILL/scripts/proxy.sh" status
+env bash "$SKILL/scripts/proxy.sh" status
 ```
 
 Expected output:
@@ -94,6 +94,12 @@ Expected output:
 ```
 PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890 CLIENT=Clash_Verge LATENCY=371ms SOURCE=live
 ```
+
+> Examples use `env bash` rather than bare `bash`: some hosts (omp, for one) treat
+> `bash <script>` as a tracked sub-script and expand the whole file into hundreds of lines of
+> pseudo-code in their Shell Visualization. `env bash` runs as a plain subprocess and shows a
+> single command line; behaviour and exit code are identical. Executing
+> `"$SKILL/scripts/proxy.sh"` directly works too.
 
 | Field | Meaning |
 |---|---|
@@ -135,7 +141,7 @@ This is the most useful part of the whole project. **Don't benchmark first and t
 just start downloading; it will switch by itself if the path is slow:
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" fetch https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+env bash "$SKILL/scripts/proxy.sh" fetch https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
 ```
 
 Real timeline (128.7 MB, SHA-256 matches the official checksum):
@@ -169,7 +175,7 @@ so the best it can do is advise up front. `race` pulls a small slice of real dat
 path and picks the faster one:
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" race https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+env bash "$SKILL/scripts/proxy.sh" race https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
 # RACE=proxy HOST=services.gradle.org DIRECT=12KB/s VIA=4.3MB/s
 ```
 
@@ -180,23 +186,23 @@ It costs a few seconds of benchmarking, so **prefer `fetch` whenever you can tak
 **Installing dependencies** — `run` is the least work; it picks the right syntax per tool:
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" run pip install -r requirements.txt
-bash "$SKILL/scripts/proxy.sh" run npm install
-bash "$SKILL/scripts/proxy.sh" run git clone https://github.com/x/y.git
+env bash "$SKILL/scripts/proxy.sh" run pip install -r requirements.txt
+env bash "$SKILL/scripts/proxy.sh" run npm install
+env bash "$SKILL/scripts/proxy.sh" run git clone https://github.com/x/y.git
 ```
 
 **Downloading files / fetching pages / calling APIs** — same `run`, and it isn't only about packages:
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
-bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
-bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
+env bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
+env bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
+env bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
 ```
 
 **Proxy the whole session** — export the environment once, skip re-probing:
 
 ```bash
-eval "$(bash "$SKILL/scripts/proxy.sh" env)"     # use `env ps` in PowerShell
+eval "$(env bash "$SKILL/scripts/proxy.sh" env)"     # use `env ps` in PowerShell
 npm install && pip install -r req.txt && cargo build
 ```
 
@@ -206,7 +212,7 @@ npm install && pip install -r req.txt && cargo build
 **See the command without running it** — `wrap` emits something you can paste:
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" wrap gradle assembleDebug
+env bash "$SKILL/scripts/proxy.sh" wrap gradle assembleDebug
 # → gradle -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=7890 ... assembleDebug
 ```
 
@@ -216,7 +222,7 @@ Add `WRAP_PURE=1` to emit only the command itself, with no comment, for programm
 [Gradle's hard limit](#gradles-hard-limit):
 
 ```bash
-eval "$(bash "$SKILL/scripts/proxy.sh" env)"
+eval "$(env bash "$SKILL/scripts/proxy.sh" env)"
 ./gradlew assembleDebug
 ```
 

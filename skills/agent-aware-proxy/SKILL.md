@@ -5,7 +5,7 @@ display_name_en: Agent-Aware Proxy
 description: "当下载慢、下载文件、下不动、装不上、依赖装不下来、超时、卡住、转半天、抓网页或调 API 失败时使用。自动探测本机代理客户端（Clash/V2Ray/sing-box/Shadowsocks/Surge 等 13 种）的 HTTP 或 SOCKS5 端口，按各工具原生语法把代理显式拼到命令行，绝不写全局配置；覆盖 npm/pnpm/yarn、pip/uv/conda、git、curl/wget/aria2c/httpie、HuggingFace、Go/Rust/Maven/Gradle 与 Playwright 下载。大文件用 fetch 子命令：先直连开工，慢了自动中止并换代理断点续传，不预先测速、不误判。触发词：代理、加速、走代理、网络慢、外网访问慢、clash、v2ray、socks、请求失败、pip 卡住、gradle 同步慢，以及 ETIMEDOUT/ECONNRESET/ECONNREFUSED/Failed to fetch/Could not resolve host 等网络报错。端口与类型全自动探测，无需询问。仅检测本机已运行的代理服务并注入参数，不提供节点、不修改系统设置。不适用于：docker pull（需改 daemon）、ssh/scp/rsync（TCP 直连）。"
 description_zh: 自动探测本机任一常见代理客户端及其 HTTP/SOCKS5 端口，按各工具原生语法把代理显式拼进命令行；只注入不落盘，代理关闭时自动回落直连。
 description_en: Auto-detect any common local proxy client (Clash, V2Ray, sing-box, Shadowsocks, Surge, and more) plus its HTTP or SOCKS5 port, then pass the proxy explicitly on the command line. Inject-only, never writes global config.
-version: 1.6.6
+version: 1.6.7
 author: "Jayvinz"
 license: MIT
 tags:
@@ -30,6 +30,15 @@ agent_created: true
 SKILL=<技能安装目录>/agent-aware-proxy
 ```
 
+## 调用约定：一律 `env bash`，不用裸 `bash`
+
+调用脚本统一写成 `env bash "$SKILL/scripts/proxy.sh" ...`；脚本带可执行位时也可以直接
+`"$SKILL/scripts/proxy.sh" ...`。**不要**用裸 `bash`、`sh` 或 `source` 去调它。
+
+原因：有些宿主（如 omp）的 Shell Visualization 会把裸 `bash <脚本文件>` 认成被跟踪的
+子脚本，把整份 `proxy.sh` 展开成几百行伪代码刷在终端里——那不是脚本的输出，也不代表出错，
+但每次调用都会刷屏，而且带这种跟踪单元的 trace 不会被持久化。`env bash` 与直接执行走的
+是普通子进程，只显示一行命令本身，功能与退出码完全一样。
 
 ## 铁律：只注入，不落盘
 
@@ -59,13 +68,13 @@ SKILL=<技能安装目录>/agent-aware-proxy
 **不提供代理服务本身**：技能只检测本机**已经运行**的代理客户端并为其注入参数，
 不含任何节点、订阅或网络接入能力。用户没有自建或已购代理服务时，本技能无事可做。
 
-文中出现的 `eval "$(bash ... proxy.sh env)"` 是标准的 shell 变量导入写法，
+文中出现的 `eval "$(env bash ... proxy.sh env)"` 是标准的 shell 变量导入写法，
 `$(...)` 的输出来自本地脚本自身，不含外部输入，也不存在远程命令执行路径。
 
 ## 第一步：感知代理状态
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" status
+env bash "$SKILL/scripts/proxy.sh" status
 ```
 
 输出单行可解析，同时给出**客户端、类型、端口**三项信息：
@@ -97,7 +106,7 @@ PROXY_AVAILABLE=yes TYPE=http HOST=127.0.0.1 PORT=7890 URL=http://127.0.0.1:7890
 dev server / Jupyter（8080、8888 都在候选表里）只会回"不支持这个方法"。
 HTTP 探测失败会重试一次，避免偶发超时把 mixed 端口误判成 SOCKS。
 
-自定义端口：`PROXY_HTTP_PORTS=7890 $0 status`，SOCKS5 对应 `PROXY_SOCKS_PORTS`。
+自定义端口：`PROXY_HTTP_PORTS=7890 env bash "$SKILL/scripts/proxy.sh" status`，SOCKS5 对应 `PROXY_SOCKS_PORTS`。
 
 ## 结果缓存（重要）
 
@@ -110,8 +119,8 @@ HTTP 探测失败会重试一次，避免偶发超时把 mixed 端口误判成 S
 ```bash
 PROXY_CACHE_TTL=0  ... # 本次禁用缓存
 PROXY_NO_CACHE=1   ... # 本次强制重探（且不写缓存）
-bash "$SKILL/scripts/proxy.sh" cache show   # 看缓存内容
-bash "$SKILL/scripts/proxy.sh" cache clear  # 清空缓存
+env bash "$SKILL/scripts/proxy.sh" cache show   # 看缓存内容
+env bash "$SKILL/scripts/proxy.sh" cache clear  # 清空缓存
 ```
 
 ### 同一会话内复用
@@ -119,7 +128,7 @@ bash "$SKILL/scripts/proxy.sh" cache clear  # 清空缓存
 拿到一次结果后，可以把代理写进**当前 shell 的环境变量**，后续命令免探测：
 
 ```bash
-eval "$(bash "$SKILL/scripts/proxy.sh" env)"    # export HTTP_PROXY=...
+eval "$(env bash "$SKILL/scripts/proxy.sh" env)"    # export HTTP_PROXY=...
 npm install && pip install -r req.txt           # 都自动走代理
 ```
 
@@ -129,14 +138,14 @@ PowerShell 用 `env ps`。**注意这是当前进程的环境变量，不是全�
 ## 第二步：生成显式带代理参数的命令
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" wrap <工具> [参数...]
+env bash "$SKILL/scripts/proxy.sh" wrap <工具> [参数...]
 ```
 
 `wrap` 按工具原生语法把代理**拼进命令行**，输出可直接粘贴。
 加 `WRAP_PURE=1` 只输出命令本体（无注释），便于程序取用：
 
 ```bash
-WRAP_PURE=1 bash "$SKILL/scripts/proxy.sh" wrap pip install -r requirements.txt
+WRAP_PURE=1 env bash "$SKILL/scripts/proxy.sh" wrap pip install -r requirements.txt
 # → pip install -r requirements.txt --proxy http://127.0.0.1:7890
 ```
 
@@ -147,7 +156,7 @@ httpie/xh，其余走环境变量兜底。**各工具的具体生成形式与 SO
 直接执行用 `run`，参数同上：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" run npm install
+env bash "$SKILL/scripts/proxy.sh" run npm install
 ```
 
 代理不可用时会自动降级为直连，不会让命令失败。
@@ -157,7 +166,7 @@ bash "$SKILL/scripts/proxy.sh" run npm install
 **不要先测速再决定走不走代理。** 直接下真东西，慢了它自己换：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" fetch <URL> [输出文件]
+env bash "$SKILL/scripts/proxy.sh" fetch <URL> [输出文件]
 ```
 
 它的行为是这样一条时间线：
@@ -197,7 +206,7 @@ bash "$SKILL/scripts/proxy.sh" fetch <URL> [输出文件]
 只能事前给个建议。这时用 `race`，它让两条路各下一小段真实数据，谁快用谁：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" race <URL>
+env bash "$SKILL/scripts/proxy.sh" race <URL>
 # RACE=proxy HOST=services.gradle.org DIRECT=12KB/s VIA=4.3MB/s
 ```
 
@@ -208,9 +217,9 @@ bash "$SKILL/scripts/proxy.sh" race <URL>
 `curl` / `wget` / `aria2c` 这类不叫"装依赖"、但同样吃代理的需求，都在覆盖范围内：
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
-bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
-bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
+env bash "$SKILL/scripts/proxy.sh" run curl -L -o model.bin https://example.com/model.bin
+env bash "$SKILL/scripts/proxy.sh" run curl -s https://api.github.com/repos/x/y
+env bash "$SKILL/scripts/proxy.sh" run aria2c -x 8 https://example.com/big.iso
 ```
 
 三个已知陷阱**脚本已内部处理**，无需人工处理：
@@ -251,7 +260,7 @@ NO_PROXY=127.0.0.1,localhost,::1 npm install
 
 - **Gradle**：`-D` 只作用于已启动的 JVM，而 `./gradlew` 要先下载发行版才能起 JVM，
   那一步 `-D` 无效。**依赖解析用 `wrap`，wrapper 下载用 `env`**；拿不准就直接用这条，
-  它同时覆盖两个阶段：`eval "$(bash "$SKILL/scripts/proxy.sh" env)"` 然后 `./gradlew assembleDebug`。
+  它同时覆盖两个阶段：`eval "$(env bash "$SKILL/scripts/proxy.sh" env)"` 然后 `./gradlew assembleDebug`。
   Android 项目说"同步半天"时优先用这条。原理见 `@references/tool-matrix.md`。
 - **Docker**：`docker pull` 不认命令行代理，也不读环境变量，只认 daemon 配置。
   这是唯一例外，属用户显式决策，先告知再改。详见 `@references/tool-matrix.md`。
@@ -263,7 +272,7 @@ NO_PROXY=127.0.0.1,localhost,::1 npm install
 ## 诊断
 
 ```bash
-bash "$SKILL/scripts/proxy.sh" check
+env bash "$SKILL/scripts/proxy.sh" check
 ```
 
 输出客户端名、代理类型、代理 vs 直连耗时。实测参考：HuggingFace **直连超时**，

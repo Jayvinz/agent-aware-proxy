@@ -49,8 +49,8 @@ lsof -iTCP -sTCP:LISTEN -P | grep -E ":(7890|7897|10808|10809|1080)"
 
 # 端口非默认时手动指定（SKILL 指向技能目录的绝对路径）
 SKILL=<技能安装目录>/agent-aware-proxy
-PROXY_HTTP_PORTS=7897 bash "$SKILL/scripts/proxy.sh" status
-PROXY_SOCKS_PORTS=10808 bash "$SKILL/scripts/proxy.sh" status
+PROXY_HTTP_PORTS=7897 env bash "$SKILL/scripts/proxy.sh" status
+PROXY_SOCKS_PORTS=10808 env bash "$SKILL/scripts/proxy.sh" status
 ```
 
 ## 常见客户端的默认端口
